@@ -10,33 +10,141 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AlertsRouteImport } from './routes/alerts'
+import { Route as AnalyticsRouteImport } from './routes/analytics'
+import { Route as DetectionEngineRouteImport } from './routes/detection-engine'
+import { Route as DeviceHealthRouteImport } from './routes/device-health'
+import { Route as DrainLocationsRouteImport } from './routes/drain-locations'
+import { Route as LiveMonitoringRouteImport } from './routes/live-monitoring'
+import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as SimulatorRouteImport } from './routes/simulator'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AlertsRoute = AlertsRouteImport.update({
+  id: '/alerts',
+  path: '/alerts',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AnalyticsRoute = AnalyticsRouteImport.update({
+  id: '/analytics',
+  path: '/analytics',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DetectionEngineRoute = DetectionEngineRouteImport.update({
+  id: '/detection-engine',
+  path: '/detection-engine',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DeviceHealthRoute = DeviceHealthRouteImport.update({
+  id: '/device-health',
+  path: '/device-health',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DrainLocationsRoute = DrainLocationsRouteImport.update({
+  id: '/drain-locations',
+  path: '/drain-locations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LiveMonitoringRoute = LiveMonitoringRouteImport.update({
+  id: '/live-monitoring',
+  path: '/live-monitoring',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SimulatorRoute = SimulatorRouteImport.update({
+  id: '/simulator',
+  path: '/simulator',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/alerts': typeof AlertsRoute
+  '/analytics': typeof AnalyticsRoute
+  '/detection-engine': typeof DetectionEngineRoute
+  '/device-health': typeof DeviceHealthRoute
+  '/drain-locations': typeof DrainLocationsRoute
+  '/live-monitoring': typeof LiveMonitoringRoute
+  '/settings': typeof SettingsRoute
+  '/simulator': typeof SimulatorRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/alerts': typeof AlertsRoute
+  '/analytics': typeof AnalyticsRoute
+  '/detection-engine': typeof DetectionEngineRoute
+  '/device-health': typeof DeviceHealthRoute
+  '/drain-locations': typeof DrainLocationsRoute
+  '/live-monitoring': typeof LiveMonitoringRoute
+  '/settings': typeof SettingsRoute
+  '/simulator': typeof SimulatorRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/alerts': typeof AlertsRoute
+  '/analytics': typeof AnalyticsRoute
+  '/detection-engine': typeof DetectionEngineRoute
+  '/device-health': typeof DeviceHealthRoute
+  '/drain-locations': typeof DrainLocationsRoute
+  '/live-monitoring': typeof LiveMonitoringRoute
+  '/settings': typeof SettingsRoute
+  '/simulator': typeof SimulatorRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths:
+    | '/'
+    | '/alerts'
+    | '/analytics'
+    | '/detection-engine'
+    | '/device-health'
+    | '/drain-locations'
+    | '/live-monitoring'
+    | '/settings'
+    | '/simulator'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to:
+    | '/'
+    | '/alerts'
+    | '/analytics'
+    | '/detection-engine'
+    | '/device-health'
+    | '/drain-locations'
+    | '/live-monitoring'
+    | '/settings'
+    | '/simulator'
+  id:
+    | '__root__'
+    | '/'
+    | '/alerts'
+    | '/analytics'
+    | '/detection-engine'
+    | '/device-health'
+    | '/drain-locations'
+    | '/live-monitoring'
+    | '/settings'
+    | '/simulator'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AlertsRoute: typeof AlertsRoute
+  AnalyticsRoute: typeof AnalyticsRoute
+  DetectionEngineRoute: typeof DetectionEngineRoute
+  DeviceHealthRoute: typeof DeviceHealthRoute
+  DrainLocationsRoute: typeof DrainLocationsRoute
+  LiveMonitoringRoute: typeof LiveMonitoringRoute
+  SettingsRoute: typeof SettingsRoute
+  SimulatorRoute: typeof SimulatorRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +156,75 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/alerts': {
+      id: '/alerts'
+      path: '/alerts'
+      fullPath: '/alerts'
+      preLoaderRoute: typeof AlertsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/analytics': {
+      id: '/analytics'
+      path: '/analytics'
+      fullPath: '/analytics'
+      preLoaderRoute: typeof AnalyticsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/detection-engine': {
+      id: '/detection-engine'
+      path: '/detection-engine'
+      fullPath: '/detection-engine'
+      preLoaderRoute: typeof DetectionEngineRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/device-health': {
+      id: '/device-health'
+      path: '/device-health'
+      fullPath: '/device-health'
+      preLoaderRoute: typeof DeviceHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/drain-locations': {
+      id: '/drain-locations'
+      path: '/drain-locations'
+      fullPath: '/drain-locations'
+      preLoaderRoute: typeof DrainLocationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/live-monitoring': {
+      id: '/live-monitoring'
+      path: '/live-monitoring'
+      fullPath: '/live-monitoring'
+      preLoaderRoute: typeof LiveMonitoringRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/simulator': {
+      id: '/simulator'
+      path: '/simulator'
+      fullPath: '/simulator'
+      preLoaderRoute: typeof SimulatorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AlertsRoute: AlertsRoute,
+  AnalyticsRoute: AnalyticsRoute,
+  DetectionEngineRoute: DetectionEngineRoute,
+  DeviceHealthRoute: DeviceHealthRoute,
+  DrainLocationsRoute: DrainLocationsRoute,
+  LiveMonitoringRoute: LiveMonitoringRoute,
+  SettingsRoute: SettingsRoute,
+  SimulatorRoute: SimulatorRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

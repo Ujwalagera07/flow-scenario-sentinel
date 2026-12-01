@@ -1,4 +1,5 @@
 <!-- LOVABLE:BEGIN -->
+
 > [!IMPORTANT]
 > This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
 > published git history — force pushing, or rebasing/amending/squashing commits
@@ -27,4 +28,13 @@ use the editor.
   `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
+
 <!-- LOVABLE:END -->
+
+## Application architecture
+
+- Keep prototype sensor readings, alert actions, and detection settings in the shared monitoring provider so every screen reflects the same simulation session.
+- Keep classification and rate-of-rise calculations in the pure sensor engine with typed readings and tests; future ESP32 adapters can replace the sample input without changing detection logic.
+- Use separate TanStack content routes inside the root dashboard shell, each with leaf metadata, so navigation retains session state and pages have distinct URLs.
+- Keep prototype data ephemeral and clearly labelled; this demonstration intentionally uses no backend, credentials, or browser persistence.
+- Define visual roles and responsive dashboard styling in the global semantic token design system so status colors are consistent across maps, charts, alerts, and devices.
