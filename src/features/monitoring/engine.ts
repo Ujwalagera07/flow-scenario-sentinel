@@ -183,6 +183,42 @@ export interface DrainAlert {
   timestamp: number;
   status: "Active" | "Acknowledged" | "Resolved";
 }
+export interface AlertSummary {
+  active: number;
+  acknowledged: number;
+  resolved: number;
+  total: number;
+}
+export function summarizeAlerts(alerts: readonly DrainAlert[]): AlertSummary {
+  let active = 0;
+  let acknowledged = 0;
+  let resolved = 0;
+  for (const alert of alerts) {
+    if (alert.status === "Active") active++;
+    else if (alert.status === "Acknowledged") acknowledged++;
+    else if (alert.status === "Resolved") resolved++;
+  }
+  return { active, acknowledged, resolved, total: alerts.length };
+}
+export function transitionAlertStatus(
+  alerts: readonly DrainAlert[],
+  id: string,
+  nextStatus: DrainAlert["status"],
+): { alerts: DrainAlert[]; changed: boolean } {
+  const target = alerts.find((a) => a.id === id);
+  if (
+    !target ||
+    target.status === "Resolved" ||
+    target.status === nextStatus ||
+    nextStatus === "Active"
+  ) {
+    return { alerts: [...alerts], changed: false };
+  }
+  return {
+    alerts: alerts.map((a) => (a.id === id ? { ...a, status: nextStatus } : a)),
+    changed: true,
+  };
+}
 export const seedTime = Date.UTC(2026, 11, 1, 15, 47);
 export function makeHistory(level: number, rain: number): TrendPoint[] {
   const points = Array.from({ length: 13 }, (_, i) => ({

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   classify,
@@ -7,6 +7,7 @@ import {
   makeHistory,
   scenarios,
   seedTime,
+  transitionAlertStatus,
   type DetectionSettings,
   type Drain,
   type DrainAlert,
@@ -52,6 +53,11 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   const [selectedId, setSelectedId] = useState("DR-002");
   const [playing, setPlaying] = useState(true);
   const [scenario, setScenario] = useState("");
+  const nextAlertSeq = useRef(initialAlerts().length);
+  function createAlertId() {
+    nextAlertSeq.current += 1;
+    return `AL-${nextAlertSeq.current}`;
+  }
   useEffect(() => {
     if (!playing) return;
     const timer = setInterval(
@@ -96,7 +102,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
     );
     if (result.condition !== "NORMAL") {
       const alert: DrainAlert = {
-        id: `AL-${Date.now()}`,
+        id: createAlertId(),
         drainId: selectedId,
         location: drain.name,
         condition: result.condition,
@@ -151,7 +157,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
       if (result.condition !== before && result.condition !== "NORMAL") {
         setAlerts((current) => [
           {
-            id: `AL-${d.id}-${Date.now()}`,
+            id: createAlertId(),
             drainId: d.id,
             location: d.name,
             condition: result.condition,
@@ -166,12 +172,21 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
     toast.success("Simulation detection settings saved");
   }
   function updateAlert(id: string, status: DrainAlert["status"]) {
-    setAlerts((current) => current.map((a) => (a.id === id ? { ...a, status } : a)));
+    const target = alerts.find((a) => a.id === id);
+    if (!target || target.status === "Resolved" || target.status === status || status === "Active") {
+      return;
+    }
+    setAlerts((current) => {
+      const next = transitionAlertStatus(current, id, status);
+      return next.changed ? next.alerts : current;
+    });
     toast.success(`Alert ${status.toLowerCase()}`);
   }
   function reset() {
+    const seeded = initialAlerts();
+    nextAlertSeq.current = seeded.length;
     setDrains(createDrains());
-    setAlerts(initialAlerts());
+    setAlerts(seeded);
     setSettings(demoSettings);
     setScenario("");
     setPlaying(true);

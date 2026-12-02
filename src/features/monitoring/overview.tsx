@@ -122,6 +122,7 @@ export function AlertItem({ alert, actions = false }: { alert: DrainAlert; actio
           <div className="alert-actions">
             {alert.status === "Active" && (
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => updateAlert(alert.id, "Acknowledged")}
@@ -132,6 +133,7 @@ export function AlertItem({ alert, actions = false }: { alert: DrainAlert; actio
             )}
             {alert.status !== "Resolved" && (
               <Button
+                type="button"
                 variant="secondary"
                 size="sm"
                 onClick={() => updateAlert(alert.id, "Resolved")}

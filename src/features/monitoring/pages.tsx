@@ -27,7 +27,14 @@ import {
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import { classify, demoSettings, makeHistory, scenarios, type DetectionSettings } from "./engine";
+import {
+  classify,
+  demoSettings,
+  makeHistory,
+  scenarios,
+  summarizeAlerts,
+  type DetectionSettings,
+} from "./engine";
 import { useMonitoring } from "./monitoring-context";
 import { AlertItem, downloadCsv, PageHeading } from "./overview";
 import {
@@ -346,12 +353,18 @@ export function Alerts() {
   const [status, setStatus] = useState("all");
   const [type, setType] = useState("all");
   const [location, setLocation] = useState("all");
+  const summary = summarizeAlerts(alerts);
   const filtered = alerts.filter(
     (a) =>
       (status === "all" || a.status === status) &&
       (type === "all" || a.condition === type) &&
       (location === "all" || a.drainId === location),
   );
+  const statusCards = [
+    { label: "Active", count: summary.active, iconClass: "blockage" },
+    { label: "Acknowledged", count: summary.acknowledged, iconClass: "normal" },
+    { label: "Resolved", count: summary.resolved, iconClass: "normal" },
+  ] as const;
   return (
     <>
       <PageHeading
@@ -360,24 +373,19 @@ export function Alerts() {
       >
         <span className="demo-pill">
           <Bell size={12} />
-          {alerts.filter((a) => a.status === "Active").length} active alerts
+          {summary.active} active alerts
         </span>
       </PageHeading>
       <div className="detail-metrics">
-        {["Active", "Acknowledged", "Resolved"].map((s) => (
-          <div className="metric-card" key={s}>
+        {statusCards.map((s) => (
+          <div className="metric-card" key={s.label}>
             <div className="metric-top">
-              <span>{s} alerts</span>
-              <span className={`metric-icon ${s === "Active" ? "blockage" : "normal"}`}>
+              <span>{s.label} alerts</span>
+              <span className={`metric-icon ${s.iconClass}`}>
                 <Bell size={15} />
               </span>
             </div>
-            <div className="metric-value">
-              {alerts
-                .filter((a) => a.status === s)
-                .length.toString()
-                .padStart(2, "0")}
-            </div>
+            <div className="metric-value">{s.count.toString().padStart(2, "0")}</div>
           </div>
         ))}
         <div className="metric-card">
@@ -387,7 +395,7 @@ export function Alerts() {
               <Activity size={15} />
             </span>
           </div>
-          <div className="metric-value">{alerts.length}</div>
+          <div className="metric-value">{summary.total}</div>
         </div>
       </div>
       <div className="controls-row">
