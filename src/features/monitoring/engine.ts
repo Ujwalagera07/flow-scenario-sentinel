@@ -22,21 +22,51 @@ export const demoSettings: DetectionSettings = {
   littleRain: 2,
   staleMinutes: 5,
 };
-export function rateOfRise(reading: SensorReading) {
-  const minutes = (reading.timestamp - reading.previousTimestamp) / 60000;
-  return minutes > 0 ? (reading.level - reading.previousLevel) / minutes : 0;
+export function rateOfRise(reading: SensorReading): number {
+  if (
+    !Number.isFinite(reading.timestamp) ||
+    !Number.isFinite(reading.previousTimestamp) ||
+    !Number.isFinite(reading.level) ||
+    !Number.isFinite(reading.previousLevel)
+  ) {
+    return 0;
+  }
+
+  const minutes =
+    (reading.timestamp - reading.previousTimestamp) / 60000;
+
+  if (minutes <= 0) return 0;
+
+  const rate = (reading.level - reading.previousLevel) / minutes;
+
+  return Number.isFinite(rate) ? rate : 0;
 }
 export function classify(
   reading: SensorReading,
   settings: DetectionSettings,
 ): { condition: Condition; reason: string; rate: number } {
+
   const rate = rateOfRise(reading);
+
+  // 1. Validate sensor readings
+  const invalidReading =
+    !Number.isFinite(reading.level) ||
+    !Number.isFinite(reading.previousLevel) ||
+    !Number.isFinite(reading.rainfall) ||
+    !Number.isFinite(reading.timestamp) ||
+    !Number.isFinite(reading.previousTimestamp) ||
+    !Number.isFinite(reading.unchangedMinutes) ||
+    reading.level < 0 ||
+    reading.level > 150 ||
+    reading.previousLevel < 0 ||
+    reading.previousLevel > 150 ||
+    reading.rainfall < 0 ||
+    reading.unchangedMinutes < 0;
+
   if (
     !reading.online ||
     !reading.ultrasonicValid ||
-    !Number.isFinite(reading.level) ||
-    reading.level < 0 ||
-    reading.level > 150 ||
+    invalidReading ||
     reading.unchangedMinutes >= settings.staleMinutes ||
     reading.timestamp <= reading.previousTimestamp
   ) {
@@ -46,34 +76,48 @@ export function classify(
         ? "ESP32 is disconnected; no reliable readings are available."
         : reading.unchangedMinutes >= settings.staleMinutes
           ? `Reading unchanged for ${reading.unchangedMinutes} minutes; inspect the sensor.`
-          : "Invalid ultrasonic reading or measurement timestamp; inspect the sensor.",
+          : "Invalid sensor reading or timestamp; inspect the sensor.",
       rate,
     };
   }
-  if (reading.level >= settings.dangerLevel)
+
+  // 2. Flood warning
+  if (reading.level >= settings.dangerLevel) {
     return {
       condition: "FLOOD WARNING",
-      reason: `Water level ${reading.level.toFixed(1)} cm meets the demo danger threshold of ${settings.dangerLevel} cm.`,
+      reason: `Water level ${reading.level.toFixed(1)} cm meets the danger threshold of ${settings.dangerLevel} cm.`,
       rate,
     };
-  if (rate >= settings.rapidRise && reading.rainfall <= settings.littleRain)
+  }
+
+  // 3. Possible drain blockage
+  if (
+    rate >= settings.rapidRise &&
+    reading.rainfall <= settings.littleRain
+  ) {
     return {
       condition: "POSSIBLE BLOCKAGE",
       reason: `Water rising at ${rate.toFixed(1)} cm/min with only ${reading.rainfall} mm/h rainfall. Inspect the drain inlet.`,
       rate,
     };
-  if (reading.rainfall > 0 && rate > 0)
+  }
+
+  // 4. Rain detection
+  if (reading.rainfall > 0 && rate > 0) {
     return {
       condition: "RAIN ACTIVE",
       reason: `Rainfall detected at ${reading.rainfall} mm/h; water is rising at ${rate.toFixed(1)} cm/min.`,
       rate,
     };
+  }
+
+  // 5. Normal condition
   return {
     condition: "NORMAL",
     reason:
       rate < 0
-        ? "Water is receding and remains below the demo danger threshold."
-        : "Water level is below the demo danger threshold with no abnormal rise.",
+        ? "Water is receding and remains below the danger threshold."
+        : "Water level is below the danger threshold with no abnormal rise.",
     rate,
   };
 }
@@ -183,39 +227,52 @@ export interface DrainAlert {
   timestamp: number;
   status: "Active" | "Acknowledged" | "Resolved";
 }
-export interface AlertSummary {
-  active: number;
-  acknowledged: number;
-  resolved: number;
-  total: number;
-}
-export function summarizeAlerts(alerts: readonly DrainAlert[]): AlertSummary {
-  let active = 0;
-  let acknowledged = 0;
-  let resolved = 0;
-  for (const alert of alerts) {
-    if (alert.status === "Active") active++;
-    else if (alert.status === "Acknowledged") acknowledged++;
-    else if (alert.status === "Resolved") resolved++;
-  }
-  return { active, acknowledged, resolved, total: alerts.length };
-}
-export function transitionAlertStatus(
-  alerts: readonly DrainAlert[],
-  id: string,
-  nextStatus: DrainAlert["status"],
-): { alerts: DrainAlert[]; changed: boolean } {
-  const target = alerts.find((a) => a.id === id);
-  if (
-    !target ||
-    target.status === "Resolved" ||
-    target.status === nextStatus ||
-    nextStatus === "Active"
-  ) {
-    return { alerts: [...alerts], changed: false };
-  }
+export function summarizeAlerts(alerts: DrainAlert[]) {
   return {
-    alerts: alerts.map((a) => (a.id === id ? { ...a, status: nextStatus } : a)),
+    active: alerts.filter((alert) => alert.status === "Active").length,
+    acknowledged: alerts.filter((alert) => alert.status === "Acknowledged").length,
+    resolved: alerts.filter((alert) => alert.status === "Resolved").length,
+    total: alerts.length,
+  };
+}
+
+export function transitionAlertStatus(
+  alerts: DrainAlert[],
+  alertId: string,
+  newStatus: DrainAlert["status"],
+): { alerts: DrainAlert[]; changed: boolean } {
+  const existingAlert = alerts.find((alert) => alert.id === alertId);
+
+  if (!existingAlert) {
+    return { alerts, changed: false };
+  }
+
+  // A resolved alert cannot be changed again.
+  if (existingAlert.status === "Resolved") {
+    return { alerts, changed: false };
+  }
+
+  // Do not repeat the same status transition.
+  if (existingAlert.status === newStatus) {
+    return { alerts, changed: false };
+  }
+
+  // Acknowledged alerts can only move to Resolved.
+  if (
+    existingAlert.status === "Acknowledged" &&
+    newStatus === "Active"
+  ) {
+    return { alerts, changed: false };
+  }
+
+  const updatedAlerts = alerts.map((alert) =>
+    alert.id === alertId
+      ? { ...alert, status: newStatus }
+      : alert,
+  );
+
+  return {
+    alerts: updatedAlerts,
     changed: true,
   };
 }
