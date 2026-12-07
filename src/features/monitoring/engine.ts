@@ -343,6 +343,7 @@ export const ESP32_STATES: readonly Condition[] = [
 ] as const;
 
 export interface Esp32HardwarePayload {
+  deviceId: string;
   location: string;
   state: Condition;
   depth_cm: number;
@@ -377,7 +378,13 @@ export function normalizeEsp32Payload(raw: unknown): Esp32HardwarePayload | null
   }
 
   const sensorHeight = Number(obj["sensor_height_cm"] ?? 10);
+  const rawTs = Number(obj["timestamp"]);
+  const normalizedTs = Number.isFinite(rawTs) && rawTs >= 1_000_000_000_000 ? rawTs : Date.now();
   return {
+    deviceId:
+      typeof obj["deviceId"] === "string" && obj["deviceId"].trim()
+        ? obj["deviceId"].trim()
+        : "FLOW-ESP32-01",
     location:
       typeof obj["location"] === "string" && obj["location"].trim()
         ? obj["location"].trim()
@@ -388,12 +395,24 @@ export function normalizeEsp32Payload(raw: unknown): Esp32HardwarePayload | null
     rain_pct: Math.max(0, Math.min(100, Math.round(rainPct))),
     float: Boolean(obj["float"]),
     message: typeof obj["message"] === "string" ? obj["message"] : "ESP32 telemetry received.",
-    timestamp:
-      typeof obj["timestamp"] === "number" && Number.isFinite(obj["timestamp"])
-        ? obj["timestamp"]
-        : Date.now(),
+    timestamp: normalizedTs,
     sensor_height_cm: Number.isFinite(sensorHeight) && sensorHeight > 0 ? sensorHeight : 10,
   };
+}
+
+/** Converts stored ESP32 backend readings into chronological TrendPoints (no synthetic data). */
+export function esp32HistoryToTrendPoints(readings: Esp32HardwarePayload[]): TrendPoint[] {
+  return [...readings].reverse().map((r) => ({
+    time: new Date(r.timestamp).toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      timeZone: "UTC",
+    }),
+    level: Math.max(0, r.depth_cm),
+    rain: +(r.rain_pct * 0.6).toFixed(1),
+    rate: r.rate_cm_min,
+  }));
 }
 
 /** Converts ESP32 sketch JSON telemetry into the dashboard SensorReading model. */
@@ -778,6 +797,7 @@ export function evaluateEsp32Ino(input: Esp32InoInput): Esp32InoEvaluation {
     rules,
     serialLine,
     apiPayload: {
+      deviceId: "FLOW-ESP32-01",
       location: loc,
       state,
       depth_cm: depthCm,

@@ -30,4 +30,12 @@ describe("App routing", () => {
 
     expect(matches.at(-1)?.routeId).toBe("/esp32-simulator");
   });
+
+  it("matches ESP32 backend API routes", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    expect(router.matchRoutes("/api/readings").at(-1)?.routeId).toBe("/api/readings/");
+    expect(router.matchRoutes("/api/readings/latest").at(-1)?.routeId).toBe("/api/readings/latest");
+    expect(router.matchRoutes("/api/device/status").at(-1)?.routeId).toBe("/api/device/status");
+  });
 });

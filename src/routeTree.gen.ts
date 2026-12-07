@@ -22,6 +22,9 @@ import { Route as SimulatorRouteImport } from './routes/simulator'
 import { Route as SmsAlertsRouteImport } from './routes/sms-alerts'
 import { Route as ApiHardwareRouteImport } from './routes/api/hardware'
 import { Route as ApiSendSmsRouteImport } from './routes/api/send-sms'
+import { Route as ApiDeviceStatusRouteImport } from './routes/api/device/status'
+import { Route as ApiReadingsIndexRouteImport } from './routes/api/readings/index'
+import { Route as ApiReadingsLatestRouteImport } from './routes/api/readings/latest'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -88,6 +91,21 @@ const ApiSendSmsRoute = ApiSendSmsRouteImport.update({
   path: '/api/send-sms',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDeviceStatusRoute = ApiDeviceStatusRouteImport.update({
+  id: '/api/device/status',
+  path: '/api/device/status',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiReadingsIndexRoute = ApiReadingsIndexRouteImport.update({
+  id: '/api/readings/',
+  path: '/api/readings/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiReadingsLatestRoute = ApiReadingsLatestRouteImport.update({
+  id: '/api/readings/latest',
+  path: '/api/readings/latest',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -103,6 +121,9 @@ export interface FileRoutesByFullPath {
   '/sms-alerts': typeof SmsAlertsRoute
   '/api/hardware': typeof ApiHardwareRoute
   '/api/send-sms': typeof ApiSendSmsRoute
+  '/api/device/status': typeof ApiDeviceStatusRoute
+  '/api/readings/latest': typeof ApiReadingsLatestRoute
+  '/api/readings/': typeof ApiReadingsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -118,6 +139,9 @@ export interface FileRoutesByTo {
   '/sms-alerts': typeof SmsAlertsRoute
   '/api/hardware': typeof ApiHardwareRoute
   '/api/send-sms': typeof ApiSendSmsRoute
+  '/api/device/status': typeof ApiDeviceStatusRoute
+  '/api/readings/latest': typeof ApiReadingsLatestRoute
+  '/api/readings': typeof ApiReadingsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -134,6 +158,9 @@ export interface FileRoutesById {
   '/sms-alerts': typeof SmsAlertsRoute
   '/api/hardware': typeof ApiHardwareRoute
   '/api/send-sms': typeof ApiSendSmsRoute
+  '/api/device/status': typeof ApiDeviceStatusRoute
+  '/api/readings/latest': typeof ApiReadingsLatestRoute
+  '/api/readings/': typeof ApiReadingsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -151,6 +178,9 @@ export interface FileRouteTypes {
     | '/sms-alerts'
     | '/api/hardware'
     | '/api/send-sms'
+    | '/api/device/status'
+    | '/api/readings/latest'
+    | '/api/readings/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -166,6 +196,9 @@ export interface FileRouteTypes {
     | '/sms-alerts'
     | '/api/hardware'
     | '/api/send-sms'
+    | '/api/device/status'
+    | '/api/readings/latest'
+    | '/api/readings'
   id:
     | '__root__'
     | '/'
@@ -181,6 +214,9 @@ export interface FileRouteTypes {
     | '/sms-alerts'
     | '/api/hardware'
     | '/api/send-sms'
+    | '/api/device/status'
+    | '/api/readings/latest'
+    | '/api/readings/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -197,6 +233,9 @@ export interface RootRouteChildren {
   SmsAlertsRoute: typeof SmsAlertsRoute
   ApiHardwareRoute: typeof ApiHardwareRoute
   ApiSendSmsRoute: typeof ApiSendSmsRoute
+  ApiDeviceStatusRoute: typeof ApiDeviceStatusRoute
+  ApiReadingsLatestRoute: typeof ApiReadingsLatestRoute
+  ApiReadingsIndexRoute: typeof ApiReadingsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -292,6 +331,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSendSmsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/device/status': {
+      id: '/api/device/status'
+      path: '/api/device/status'
+      fullPath: '/api/device/status'
+      preLoaderRoute: typeof ApiDeviceStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/readings/': {
+      id: '/api/readings/'
+      path: '/api/readings'
+      fullPath: '/api/readings/'
+      preLoaderRoute: typeof ApiReadingsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/readings/latest': {
+      id: '/api/readings/latest'
+      path: '/api/readings/latest'
+      fullPath: '/api/readings/latest'
+      preLoaderRoute: typeof ApiReadingsLatestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -309,6 +369,9 @@ const rootRouteChildren: RootRouteChildren = {
   SmsAlertsRoute: SmsAlertsRoute,
   ApiHardwareRoute: ApiHardwareRoute,
   ApiSendSmsRoute: ApiSendSmsRoute,
+  ApiDeviceStatusRoute: ApiDeviceStatusRoute,
+  ApiReadingsLatestRoute: ApiReadingsLatestRoute,
+  ApiReadingsIndexRoute: ApiReadingsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -8,6 +8,7 @@ import {
   createDrains,
   defaultSmsSettings,
   demoSettings,
+  esp32HistoryToTrendPoints,
   esp32ToSensorReading,
   formatHardwareSmsBody,
   FOUR_HOURS_MS,
@@ -26,6 +27,7 @@ import {
   type SmsMessageLog,
   type SmsSettings,
   type SmsTriggerType,
+  type TrendPoint,
 } from "./engine";
 import type { SendSmsResponseBody, SmsBackendStatus } from "@/lib/sms-server";
 
@@ -141,7 +143,14 @@ interface MonitoringState {
   hardwareStatus: HardwareStatus;
   hardwareSource: HardwareSourceConfig;
   setHardwareSource: (next: HardwareSourceConfig) => void;
-  receiveHardwareReading: (reading: SensorReading, locationName?: string) => void;
+  receiveHardwareReading: (
+    reading: SensorReading,
+    locationName?: string,
+    realHistory?: TrendPoint[],
+    deviceId?: string,
+    lastSeen?: number,
+    online?: boolean,
+  ) => void;
   pushEsp32Payload: (raw: unknown) => Promise<boolean>;
   syncHardwareNow: () => Promise<void>;
 
@@ -590,6 +599,10 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
     const src = hardwareSourceRef.current;
     try {
       let rawPayload: unknown = null;
+      let realHistory: TrendPoint[] | undefined;
+      let resolvedDeviceId = "FLOW-ESP32-01";
+      let resolvedLastSeen = Date.now();
+      let resolvedOnline = true;
 
       if (src.kind === "esp32-ip") {
         const targetUrl = src.esp32Url.trim();
@@ -608,19 +621,78 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         rawPayload = data.latest;
       } else {
-        const res = await fetch("/api/hardware", { signal: AbortSignal.timeout(4000) });
-        const data = (await res.json()) as { ok?: boolean; latest?: unknown };
-        if (!res.ok || !data.ok || !data.latest) return;
-        rawPayload = data.latest;
+        const [latestRes, listRes] = await Promise.all([
+          fetch("/api/readings/latest", { signal: AbortSignal.timeout(4000) }),
+          fetch("/api/readings?limit=13", { signal: AbortSignal.timeout(4000) }),
+        ]);
+
+        if (!latestRes.ok) throw new Error(`Backend /api/readings/latest HTTP ${latestRes.status}`);
+        const latestData = (await latestRes.json()) as {
+          ok?: boolean;
+          hasData?: boolean;
+          reading?: unknown;
+          deviceStatus?: {
+            deviceId?: string;
+            online?: boolean;
+            lastSeen?: number | null;
+          };
+        };
+
+        const devStatus = latestData.deviceStatus;
+        resolvedDeviceId = devStatus?.deviceId || "FLOW-ESP32-01";
+        resolvedLastSeen = devStatus?.lastSeen ?? Date.now();
+        resolvedOnline = Boolean(devStatus?.online);
+
+        if (!latestData.ok || !latestData.hasData || !latestData.reading) {
+          setHardwareStatus({
+            connected: false,
+            lastSeen: devStatus?.lastSeen ?? null,
+            deviceId: resolvedDeviceId,
+            error: "Waiting for physical ESP32 readings on POST /api/readings.",
+          });
+          return;
+        }
+
+        rawPayload = latestData.reading;
+
+        if (listRes.ok) {
+          const listData = (await listRes.json()) as {
+            ok?: boolean;
+            readings?: unknown[];
+          };
+          if (listData.ok && Array.isArray(listData.readings)) {
+            const parsedList = listData.readings
+              .map((item) => normalizeEsp32Payload(item))
+              .filter((item): item is Esp32HardwarePayload => item !== null);
+            if (parsedList.length > 0) {
+              realHistory = esp32HistoryToTrendPoints(parsedList);
+            }
+          }
+        }
       }
 
       const normalized = normalizeEsp32Payload(rawPayload);
       if (!normalized) throw new Error("Invalid ESP32 JSON format");
-      if (normalized.timestamp <= lastHardwareTimestampRef.current && src.kind === "backend") {
+
+      const reading = esp32ToSensorReading(normalized);
+      reading.online = resolvedOnline;
+
+      if (
+        normalized.timestamp <= lastHardwareTimestampRef.current &&
+        src.kind === "backend" &&
+        hardwareStatusRef.current.connected === resolvedOnline
+      ) {
         return;
       }
       lastHardwareTimestampRef.current = normalized.timestamp;
-      receiveHardwareReading(esp32ToSensorReading(normalized), normalized.location);
+      receiveHardwareReading(
+        reading,
+        normalized.location,
+        realHistory,
+        normalized.deviceId || resolvedDeviceId,
+        resolvedLastSeen,
+        resolvedOnline,
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to reach ESP32 hardware";
       setHardwareStatus((current) => ({
@@ -644,12 +716,13 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
       : undefined;
 
     try {
-      await fetch("/api/hardware", {
+      await fetch("/api/readings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...normalized,
           to: recipient,
+          ntfyTopic: activeSms.ntfyTopic.trim() || undefined,
           webhookUrl: activeSms.webhookUrl.trim() || undefined,
           deviceId: hardwareStatusRef.current.deviceId,
         }),
@@ -661,12 +734,40 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
     setMode("HARDWARE");
     setSelectedId(HARDWARE_DRAIN_ID);
     lastHardwareTimestampRef.current = normalized.timestamp;
-    receiveHardwareReading(esp32ToSensorReading(normalized), normalized.location);
+    receiveHardwareReading(
+      esp32ToSensorReading(normalized),
+      normalized.location,
+      undefined,
+      normalized.deviceId,
+      Date.now(),
+      true,
+    );
     return true;
   }
 
   useEffect(() => {
-    if (mode !== "HARDWARE") return;
+    if (mode !== "HARDWARE") {
+      // Auto-detect when a physical ESP32 starts posting to POST /api/readings
+      const probe = setInterval(() => {
+        if (hardwareSourceRef.current.kind !== "backend") return;
+        void fetch("/api/device/status", { signal: AbortSignal.timeout(3000) })
+          .then(async (res) => {
+            if (!res.ok) return;
+            const status = (await res.json()) as {
+              online?: boolean;
+              lastSeen?: number | null;
+            };
+            if (status.online && (status.lastSeen ?? 0) > lastHardwareTimestampRef.current) {
+              setMode("HARDWARE");
+              setSelectedId(HARDWARE_DRAIN_ID);
+            }
+          })
+          .catch(() => {
+            // Ignore transient polling errors
+          });
+      }, 3000);
+      return () => clearInterval(probe);
+    }
 
     void syncHardwareNow();
     const timer = setInterval(() => {
@@ -680,7 +781,12 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   // APPLY SENSOR READING
   // ========================================
 
-  function applyReading(reading: SensorReading, drainId: string, notify = true) {
+  function applyReading(
+    reading: SensorReading,
+    drainId: string,
+    notify = true,
+    realHistory?: TrendPoint[],
+  ) {
     const drain = drainsRef.current.find((d) => d.id === drainId);
 
     if (!drain) return;
@@ -688,22 +794,42 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
     const currentSettings = settingsRef.current;
     const result = classify(reading, currentSettings);
 
+    const nextHistory: TrendPoint[] =
+      realHistory && realHistory.length > 0
+        ? realHistory
+        : reading.hardwareState
+          ? [
+              ...drain.history.filter((p) => p.time.includes(":")).slice(-12),
+              {
+                time: new Date(reading.timestamp).toLocaleTimeString("en-GB", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                  timeZone: "UTC",
+                }),
+                level: reading.level,
+                rain: reading.rainfall,
+                rate: result.rate,
+              },
+            ].slice(-13)
+          : makeHistory(reading.level, reading.rainfall).map((p, i) =>
+              i === 12
+                ? {
+                    ...p,
+                    level: reading.level,
+                    rain: reading.rainfall,
+                    rate: result.rate,
+                  }
+                : p,
+            );
+
     setDrains((current) =>
       current.map((d) =>
         d.id === drainId
           ? {
               ...d,
               reading,
-              history: makeHistory(reading.level, reading.rainfall).map((p, i) =>
-                i === 12
-                  ? {
-                      ...p,
-                      level: reading.level,
-                      rain: reading.rainfall,
-                      rate: result.rate,
-                    }
-                  : p,
-              ),
+              history: nextHistory,
             }
           : d,
       ),
@@ -885,12 +1011,19 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   // RECEIVE REAL HARDWARE DATA
   // ========================================
 
-  function receiveHardwareReading(reading: SensorReading, locationName?: string) {
+  function receiveHardwareReading(
+    reading: SensorReading,
+    locationName?: string,
+    realHistory?: TrendPoint[],
+    deviceId = "FLOW-ESP32-01",
+    lastSeen = Date.now(),
+    online = reading.online,
+  ) {
     setHardwareStatus({
-      connected: reading.online,
-      lastSeen: Date.now(),
-      deviceId: "FLOW-ESP32-01",
-      error: reading.online ? null : "ESP32 is offline.",
+      connected: online,
+      lastSeen,
+      deviceId,
+      error: online ? null : "ESP32 is offline.",
     });
 
     if (locationName) {
@@ -905,7 +1038,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
 
     setScenario("hardware");
 
-    applyReading(reading, HARDWARE_DRAIN_ID, false);
+    applyReading(reading, HARDWARE_DRAIN_ID, false, realHistory);
   }
 
   // ========================================

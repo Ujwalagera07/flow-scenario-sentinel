@@ -1,5 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { ingestEsp32HardwareReading } from "@/lib/hardware-store";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  DEVICE_OFFLINE_MS,
+  getDeviceStatus,
+  getLatestReading,
+  getStoredReadings,
+  ingestEsp32HardwareReading,
+  resetHardwareStoreForTests,
+} from "@/lib/hardware-store";
 import { getSmsBackendStatus, processSmsDispatch } from "@/lib/sms-server";
 
 const envKeys = [
@@ -17,7 +24,17 @@ envKeys.forEach((k) => {
   savedEnv[k] = process.env[k];
 });
 
-afterEach(() => {
+beforeEach(() => {
+  resetHardwareStoreForTests();
+});
+
+afterEach(async () => {
+  try {
+    const fs = await import("node:fs/promises");
+    await fs.rm(`${process.cwd()}/data/esp32-readings.json`, { force: true });
+  } catch {
+    // Ignore cleanup errors
+  }
   envKeys.forEach((k) => {
     if (savedEnv[k] === undefined) {
       delete process.env[k];
@@ -99,7 +116,7 @@ describe("SMS backend dispatcher", () => {
       { to: "+919876543210" },
     );
 
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode).toBe(201);
     expect(res.body.ok).toBe(true);
     expect(res.body.smsTriggered).toBe("BLOCKAGE");
     expect(res.body.smsResult?.ok).toBe(true);
@@ -129,5 +146,57 @@ describe("SMS backend dispatcher", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("stores ESP32 readings, exposes latest/history/device status, and rejects invalid payloads", async () => {
+    const bad = await ingestEsp32HardwareReading({ invalid: true });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.body.ok).toBe(false);
+
+    const emptyLatest = await getLatestReading();
+    expect(emptyLatest.hasData).toBe(false);
+    expect(emptyLatest.reading).toBeNull();
+
+    const first = await ingestEsp32HardwareReading({
+      deviceId: "FLOW-ESP32-01",
+      location: "Location 2",
+      state: "NORMAL",
+      depth_cm: 1.8,
+      rate_cm_min: 0.05,
+      rain_pct: 5,
+      float: false,
+      message: "Normal.",
+      timestamp: 12000,
+    });
+    expect(first.statusCode).toBe(201);
+    expect(first.body.ok).toBe(true);
+
+    const second = await ingestEsp32HardwareReading({
+      deviceId: "FLOW-ESP32-01",
+      location: "Location 2",
+      state: "FLOOD WARNING",
+      depth_cm: 6.5,
+      rate_cm_min: 2.1,
+      rain_pct: 70,
+      float: true,
+      message: "Flood warning at Location 2: water level dangerous.",
+      timestamp: 14000,
+    });
+    expect(second.statusCode).toBe(201);
+
+    const latest = await getLatestReading("FLOW-ESP32-01");
+    expect(latest.hasData).toBe(true);
+    expect(latest.reading?.state).toBe("FLOOD WARNING");
+    expect(latest.reading?.depth_cm).toBe(6.5);
+    expect(latest.reading?.float).toBe(true);
+
+    const list = await getStoredReadings({ deviceId: "FLOW-ESP32-01", limit: 10 });
+    expect(list.count).toBeGreaterThanOrEqual(2);
+    expect(list.readings[0]?.state).toBe("FLOOD WARNING");
+
+    const status = await getDeviceStatus("FLOW-ESP32-01");
+    expect(status.online).toBe(true);
+    expect(status.deviceId).toBe("FLOW-ESP32-01");
+    expect(status.offlineThresholdMs).toBe(DEVICE_OFFLINE_MS);
   });
 });
