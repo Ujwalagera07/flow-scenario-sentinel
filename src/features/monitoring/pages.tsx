@@ -25,7 +25,7 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import {
@@ -1242,6 +1242,9 @@ export function SettingsPage() {
   const [error, setError] = useState("");
   const [phoneInput, setPhoneInput] = useState(smsSettings.mobileNumber);
   const [phoneError, setPhoneError] = useState("");
+  useEffect(() => {
+    setPhoneInput(smsSettings.mobileNumber);
+  }, [smsSettings.mobileNumber]);
   const fields = [
     {
       key: "dangerLevel" as const,
@@ -1411,6 +1414,20 @@ export function SettingsPage() {
                   >
                     Save
                   </Button>
+                  {(phoneInput || smsSettings.mobileNumber) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setPhoneInput("");
+                        setPhoneError("");
+                        updateSmsSettings({ ...smsSettings, mobileNumber: "" });
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  )}
                 </div>
                 {phoneError && (
                   <p role="alert" className="form-message mt-2">

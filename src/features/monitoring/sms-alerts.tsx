@@ -297,6 +297,21 @@ export function SmsAlertsPage() {
                   <CheckCircle2 size={15} />
                   Save number
                 </Button>
+                {(draft.mobileNumber || smsSettings.mobileNumber) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      const cleared = { ...draft, mobileNumber: "" };
+                      setDraft(cleared);
+                      setPhoneError("");
+                      updateSmsSettings(cleared);
+                    }}
+                  >
+                    <Trash2 size={15} />
+                    Remove
+                  </Button>
+                )}
               </div>
               <small>
                 Include country code (e.g. +91 for India) or 10-digit mobile number. Saved in your
