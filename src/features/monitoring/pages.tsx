@@ -11,6 +11,7 @@ import {
   FlaskConical,
   Lightbulb,
   MapPin,
+  MessageSquareText,
   Pause,
   Play,
   Radio,
@@ -27,7 +28,14 @@ import {
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import { classify, demoSettings, makeHistory, scenarios, type DetectionSettings } from "./engine";
+import {
+  classify,
+  demoSettings,
+  isValidPhoneNumber,
+  makeHistory,
+  scenarios,
+  type DetectionSettings,
+} from "./engine";
 import { useMonitoring } from "./monitoring-context";
 import { AlertItem, downloadCsv, PageHeading } from "./overview";
 import {
@@ -40,7 +48,7 @@ import {
   WaterChart,
 } from "./ui";
 function SelectedCondition() {
-  const { drains, selectedId, settings, alerts } = useMonitoring();
+  const { drains, selectedId, settings, alerts, smsSettings, smsBackendStatus } = useMonitoring();
   const d = drains.find((d) => d.id === selectedId);
   if (!d) return null;
   const r = classify(d.reading, settings);
@@ -50,6 +58,13 @@ function SelectedCondition() {
   );
   const active = matching.some((a) => a.status === "Active");
   const acknowledged = matching.length > 0 && !active;
+  const hasSmsNumber = isValidPhoneNumber(smsSettings.mobileNumber);
+  const hasRecipient = hasSmsNumber || Boolean(smsBackendStatus?.hasFixedNumber);
+  const smsLabel = hasSmsNumber
+    ? smsSettings.mobileNumber
+    : smsBackendStatus?.hasFixedNumber
+      ? `Fixed (${smsBackendStatus.fixedNumberMasked})`
+      : "Add number";
   return (
     <div className="condition-panel">
       <h3>Detection result</h3>
@@ -64,6 +79,13 @@ function SelectedCondition() {
           <Lightbulb size={14} />
           Warning LED: {warning ? "On" : "Off"}
         </div>
+        <Link
+          to="/sms-alerts"
+          className={hasRecipient && smsSettings.enabled && warning ? "is-active" : ""}
+        >
+          <MessageSquareText size={14} />
+          SMS: {hasRecipient ? (smsSettings.enabled ? smsLabel : "Paused") : "Add number"}
+        </Link>
       </div>
       <p className="mt-3 text-xs">
         Simulated outputs ·{" "}
@@ -788,7 +810,7 @@ export function Analytics() {
   );
 }
 export function DeviceHealth() {
-  const { drains, selectedId, settings, alerts } = useMonitoring();
+  const { drains, selectedId, settings, alerts, smsSettings, smsBackendStatus } = useMonitoring();
   const d = drains.find((d) => d.id === selectedId);
   if (!d) return null;
   const r = classify(d.reading, settings);
@@ -796,6 +818,8 @@ export function DeviceHealth() {
   const active = alerts.some(
     (a) => a.drainId === d.id && a.condition === r.condition && a.status === "Active",
   );
+  const hasSmsNumber = isValidPhoneNumber(smsSettings.mobileNumber);
+  const hasRecipient = hasSmsNumber || Boolean(smsBackendStatus?.hasFixedNumber);
   const devices = [
     {
       name: "ESP32 Wi-Fi controller",
@@ -846,6 +870,19 @@ export function DeviceHealth() {
       healthy: d.reading.online,
       reading: d.reading.online ? (warning ? "Warning LED on" : "Normal LED on") : "Offline",
     },
+    {
+      name: "SIM800L GSM / SMS module",
+      model: "Heavy rain, blockage & 4-hour SMS gateway",
+      icon: MessageSquareText,
+      healthy: d.reading.online && hasRecipient && smsSettings.enabled,
+      reading: !d.reading.online
+        ? "Offline"
+        : hasSmsNumber
+          ? smsSettings.mobileNumber
+          : smsBackendStatus?.hasFixedNumber
+            ? `Fixed (${smsBackendStatus.fixedNumberMasked})`
+            : "Add mobile number",
+    },
   ];
   return (
     <>
@@ -854,6 +891,12 @@ export function DeviceHealth() {
         description="Inspect controller connectivity and the condition of every sensor."
       >
         <DrainSelect />
+        <Button asChild variant="outline" size="sm">
+          <Link to="/sms-alerts">
+            <MessageSquareText size={15} />
+            Configure SMS alerts
+          </Link>
+        </Button>
       </PageHeading>
       <div className="operational-banner">
         <Cpu />
@@ -863,7 +906,9 @@ export function DeviceHealth() {
             These indicators represent simulated ESP32 hardware. No physical devices are connected.
           </p>
         </div>
-        <span className="banner-right">{devices.filter((d) => d.healthy).length} / 6 healthy</span>
+        <span className="banner-right">
+          {devices.filter((d) => d.healthy).length} / {devices.length} healthy
+        </span>
       </div>
       <div className="three-col">
         {devices.map((device) => (
@@ -992,9 +1037,12 @@ export function DetectionEngine() {
   );
 }
 export function SettingsPage() {
-  const { settings, updateSettings, reset, playing, setPlaying } = useMonitoring();
+  const { settings, updateSettings, reset, playing, setPlaying, smsSettings, updateSmsSettings } =
+    useMonitoring();
   const [draft, setDraft] = useState<DetectionSettings>(settings);
   const [error, setError] = useState("");
+  const [phoneInput, setPhoneInput] = useState(smsSettings.mobileNumber);
+  const [phoneError, setPhoneError] = useState("");
   const fields = [
     {
       key: "dangerLevel" as const,
@@ -1132,6 +1180,60 @@ export function SettingsPage() {
           </section>
           <section className="panel mt-section">
             <SectionTitle
+              title="Hardware SMS notifications"
+              subtitle="Mobile number for heavy rain, blockage & 4-hour SMS updates"
+            />
+            <div className="content-pad">
+              <div className="setting-field">
+                <label htmlFor="settings-sms-phone">Recipient mobile number</label>
+                <div className="sms-phone-row">
+                  <input
+                    id="settings-sms-phone"
+                    type="tel"
+                    inputMode="tel"
+                    placeholder="e.g. +91 98765 43210"
+                    value={phoneInput}
+                    onChange={(e) => {
+                      setPhoneInput(e.target.value);
+                      if (phoneError) setPhoneError("");
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      if (phoneInput.trim() && !isValidPhoneNumber(phoneInput)) {
+                        setPhoneError("Enter a valid 10 to 15 digit mobile number.");
+                        return;
+                      }
+                      setPhoneError("");
+                      updateSmsSettings({ ...smsSettings, mobileNumber: phoneInput });
+                    }}
+                  >
+                    Save
+                  </Button>
+                </div>
+                {phoneError && (
+                  <p role="alert" className="form-message mt-2">
+                    {phoneError}
+                  </p>
+                )}
+                <small>
+                  Schedule: Every {smsSettings.periodicIntervalHours} hours · Heavy rain (
+                  {smsSettings.heavyRainThreshold}+ mm/h) · Blockage alerts.
+                </small>
+              </div>
+              <Button asChild variant="outline" size="sm">
+                <Link to="/sms-alerts">
+                  <MessageSquareText size={14} />
+                  Open Hardware SMS Alerts
+                  <ArrowRight size={13} />
+                </Link>
+              </Button>
+            </div>
+          </section>
+          <section className="panel mt-section">
+            <SectionTitle
               title="Reset prototype"
               subtitle="Return to the original sample network"
             />
@@ -1147,6 +1249,8 @@ export function SettingsPage() {
                     reset();
                     setDraft(demoSettings);
                     setError("");
+                    setPhoneInput("");
+                    setPhoneError("");
                   }
                 }}
               >

@@ -32,8 +32,7 @@ export function rateOfRise(reading: SensorReading): number {
     return 0;
   }
 
-  const minutes =
-    (reading.timestamp - reading.previousTimestamp) / 60000;
+  const minutes = (reading.timestamp - reading.previousTimestamp) / 60000;
 
   if (minutes <= 0) return 0;
 
@@ -45,7 +44,6 @@ export function classify(
   reading: SensorReading,
   settings: DetectionSettings,
 ): { condition: Condition; reason: string; rate: number } {
-
   const rate = rateOfRise(reading);
 
   // 1. Validate sensor readings
@@ -91,10 +89,7 @@ export function classify(
   }
 
   // 3. Possible drain blockage
-  if (
-    rate >= settings.rapidRise &&
-    reading.rainfall <= settings.littleRain
-  ) {
+  if (rate >= settings.rapidRise && reading.rainfall <= settings.littleRain) {
     return {
       condition: "POSSIBLE BLOCKAGE",
       reason: `Water rising at ${rate.toFixed(1)} cm/min with only ${reading.rainfall} mm/h rainfall. Inspect the drain inlet.`,
@@ -227,55 +222,6 @@ export interface DrainAlert {
   timestamp: number;
   status: "Active" | "Acknowledged" | "Resolved";
 }
-export function summarizeAlerts(alerts: DrainAlert[]) {
-  return {
-    active: alerts.filter((alert) => alert.status === "Active").length,
-    acknowledged: alerts.filter((alert) => alert.status === "Acknowledged").length,
-    resolved: alerts.filter((alert) => alert.status === "Resolved").length,
-    total: alerts.length,
-  };
-}
-
-export function transitionAlertStatus(
-  alerts: DrainAlert[],
-  alertId: string,
-  newStatus: DrainAlert["status"],
-): { alerts: DrainAlert[]; changed: boolean } {
-  const existingAlert = alerts.find((alert) => alert.id === alertId);
-
-  if (!existingAlert) {
-    return { alerts, changed: false };
-  }
-
-  // A resolved alert cannot be changed again.
-  if (existingAlert.status === "Resolved") {
-    return { alerts, changed: false };
-  }
-
-  // Do not repeat the same status transition.
-  if (existingAlert.status === newStatus) {
-    return { alerts, changed: false };
-  }
-
-  // Acknowledged alerts can only move to Resolved.
-  if (
-    existingAlert.status === "Acknowledged" &&
-    newStatus === "Active"
-  ) {
-    return { alerts, changed: false };
-  }
-
-  const updatedAlerts = alerts.map((alert) =>
-    alert.id === alertId
-      ? { ...alert, status: newStatus }
-      : alert,
-  );
-
-  return {
-    alerts: updatedAlerts,
-    changed: true,
-  };
-}
 export const seedTime = Date.UTC(2026, 11, 1, 15, 47);
 export function makeHistory(level: number, rain: number): TrendPoint[] {
   const points = Array.from({ length: 13 }, (_, i) => ({
@@ -328,4 +274,164 @@ export function createDrains(): Drain[] {
       y: [23, 34, 21, 57, 42, 60, 72, 80, 75, 37, 65, 15][i] ?? 50,
     };
   });
+}
+
+export type SmsTriggerType =
+  "HEAVY_RAIN" | "BLOCKAGE" | "PERIODIC_4H" | "FLOOD_WARNING" | "MANUAL_TEST";
+
+export interface SmsSettings {
+  mobileNumber: string;
+  enabled: boolean;
+  notifyAfterHeavyRain: boolean;
+  heavyRainThreshold: number;
+  notifyOnBlockage: boolean;
+  notifyOnFloodWarning: boolean;
+  periodicIntervalHours: number;
+  webhookUrl: string;
+}
+
+export const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
+
+const envDefaultMobile =
+  typeof import.meta !== "undefined" &&
+  typeof import.meta.env !== "undefined" &&
+  typeof import.meta.env["VITE_DEFAULT_SMS_NUMBER"] === "string"
+    ? import.meta.env["VITE_DEFAULT_SMS_NUMBER"].trim()
+    : "";
+
+export const defaultSmsSettings: SmsSettings = {
+  mobileNumber: envDefaultMobile,
+  enabled: true,
+  notifyAfterHeavyRain: true,
+  heavyRainThreshold: 20,
+  notifyOnBlockage: true,
+  notifyOnFloodWarning: true,
+  periodicIntervalHours: 4,
+  webhookUrl: "",
+};
+
+export interface HardwareOutputSnapshot {
+  deviceId: string;
+  drainId: string;
+  drainName: string;
+  condition: Condition;
+  online: boolean;
+  ultrasonicValid: boolean;
+  waterLevelCm: number;
+  ultrasonicDistanceCm: number;
+  rainfallMmH: number;
+  rateCmMin: number;
+  waterContact: "Water detected" | "Dry contact" | "Unknown";
+  buzzerState: "Active" | "Muted" | "Off";
+  ledState: "Warning LED On" | "Normal LED On" | "Offline";
+  gsmStatus: "SIM800L Ready" | "No GSM Link";
+  timestamp: number;
+}
+
+export interface SmsMessageLog {
+  id: string;
+  recipient: string;
+  trigger: SmsTriggerType;
+  drainId: string;
+  drainName: string;
+  condition: Condition;
+  body: string;
+  hardwareOutput: HardwareOutputSnapshot;
+  timestamp: number;
+  deliveryStatus: string;
+}
+
+/** Strips formatting characters while preserving an optional leading plus sign. */
+export function normalizePhoneNumber(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const hasPlus = trimmed.startsWith("+");
+  const digits = trimmed.replace(/\D/g, "");
+  return hasPlus ? `+${digits}` : digits;
+}
+
+/** Validates 10 to 15 digit phone numbers with optional country code prefix. */
+export function isValidPhoneNumber(raw: string): boolean {
+  const normalized = normalizePhoneNumber(raw);
+  const digits = normalized.replace(/^\+/, "");
+  return /^\d{10,15}$/.test(digits);
+}
+
+/** Builds a snapshot of all physical hardware sensor readings and actuator outputs. */
+export function buildHardwareOutputSnapshot(
+  drain: Drain,
+  settings: DetectionSettings,
+  deviceId: string,
+  alertAcknowledged = false,
+): HardwareOutputSnapshot {
+  const result = classify(drain.reading, settings);
+  const valid = drain.reading.online && drain.reading.ultrasonicValid;
+  const warning = result.condition === "POSSIBLE BLOCKAGE" || result.condition === "FLOOD WARNING";
+
+  return {
+    deviceId,
+    drainId: drain.id,
+    drainName: drain.name,
+    condition: result.condition,
+    online: drain.reading.online,
+    ultrasonicValid: drain.reading.ultrasonicValid,
+    waterLevelCm: valid ? +drain.reading.level.toFixed(1) : 0,
+    ultrasonicDistanceCm: valid ? +(150 - drain.reading.level).toFixed(1) : 0,
+    rainfallMmH: +drain.reading.rainfall.toFixed(1),
+    rateCmMin: valid ? +result.rate.toFixed(1) : 0,
+    waterContact: !drain.reading.online
+      ? "Unknown"
+      : drain.reading.level >= 50
+        ? "Water detected"
+        : "Dry contact",
+    buzzerState: !drain.reading.online || !warning ? "Off" : alertAcknowledged ? "Muted" : "Active",
+    ledState: !drain.reading.online ? "Offline" : warning ? "Warning LED On" : "Normal LED On",
+    gsmStatus: drain.reading.online ? "SIM800L Ready" : "No GSM Link",
+    timestamp: drain.reading.timestamp,
+  };
+}
+
+const triggerLabels: Record<SmsTriggerType, string> = {
+  HEAVY_RAIN: "HEAVY RAIN REPORT",
+  BLOCKAGE: "BLOCKAGE ALERT",
+  PERIODIC_4H: "4-HOUR HARDWARE STATUS",
+  FLOOD_WARNING: "FLOOD WARNING ALERT",
+  MANUAL_TEST: "HARDWARE OUTPUT TEST",
+};
+
+/** Formats the concise SMS text transmitted by the ESP32 + SIM800L GSM hardware. */
+export function formatHardwareSmsBody(
+  trigger: SmsTriggerType,
+  snapshot: HardwareOutputSnapshot,
+  extraNote?: string,
+): string {
+  const utcTime = `${new Date(snapshot.timestamp).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "UTC",
+  })} UTC`;
+
+  const levelLine =
+    snapshot.online && snapshot.ultrasonicValid
+      ? `${snapshot.waterLevelCm.toFixed(1)} cm (Ultrasonic: ${snapshot.ultrasonicDistanceCm.toFixed(1)} cm)`
+      : "Unavailable (Sensor Fault)";
+
+  const ratePrefix = snapshot.rateCmMin > 0 ? "+" : "";
+  const lines = [
+    `[FLOW DEFENDER | ${snapshot.deviceId}]`,
+    `Event: ${triggerLabels[trigger]}`,
+    `Drain: ${snapshot.drainName} (${snapshot.drainId})`,
+    `Status: ${snapshot.condition}`,
+    `Water Level: ${levelLine}`,
+    `Rate of Rise: ${ratePrefix}${snapshot.rateCmMin.toFixed(1)} cm/min`,
+    `Rainfall: ${snapshot.rainfallMmH.toFixed(1)} mm/h | Contact: ${snapshot.waterContact}`,
+    `HW Output: Buzzer ${snapshot.buzzerState.toUpperCase()} | ${snapshot.ledState}`,
+  ];
+
+  if (extraNote) {
+    lines.push(`Note: ${extraNote}`);
+  }
+
+  lines.push(`Time: ${utcTime}`);
+  return lines.join("\n");
 }

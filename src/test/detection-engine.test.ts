@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildHardwareOutputSnapshot,
   classify,
+  createDrains,
   demoSettings,
+  formatHardwareSmsBody,
+  isValidPhoneNumber,
+  normalizePhoneNumber,
   rateOfRise,
   scenarios,
   type SensorReading,
@@ -69,5 +74,54 @@ describe("Detection engine", () => {
         demoSettings,
       ).condition,
     ).toBe(expected);
+  });
+});
+
+describe("Hardware SMS engine helpers", () => {
+  it("normalizes and validates mobile numbers", () => {
+    expect(normalizePhoneNumber(" +91 98765-43210 ")).toBe("+919876543210");
+    expect(isValidPhoneNumber("+91 98765 43210")).toBe(true);
+    expect(isValidPhoneNumber("9876543210")).toBe(true);
+    expect(isValidPhoneNumber("12345")).toBe(false);
+    expect(isValidPhoneNumber("")).toBe(false);
+  });
+
+  it("builds hardware output snapshot and formats blockage SMS", () => {
+    const drain = createDrains()[1];
+    if (!drain) throw new Error("Missing sample drain");
+    const snapshot = buildHardwareOutputSnapshot(drain, demoSettings, "FLOW-ESP32-01");
+    expect(snapshot.condition).toBe("POSSIBLE BLOCKAGE");
+    expect(snapshot.ultrasonicDistanceCm).toBe(92);
+    expect(snapshot.waterContact).toBe("Water detected");
+    expect(snapshot.buzzerState).toBe("Active");
+    expect(snapshot.ledState).toBe("Warning LED On");
+
+    const sms = formatHardwareSmsBody("BLOCKAGE", snapshot);
+    expect(sms).toContain("[FLOW DEFENDER | FLOW-ESP32-01]");
+    expect(sms).toContain("Event: BLOCKAGE ALERT");
+    expect(sms).toContain("Water Level: 58.0 cm (Ultrasonic: 92.0 cm)");
+    expect(sms).toContain("HW Output: Buzzer ACTIVE | Warning LED On");
+  });
+
+  it("formats heavy rain and 4-hour periodic SMS messages", () => {
+    const drain = createDrains()[0];
+    if (!drain) throw new Error("Missing sample drain");
+    const rainDrain = {
+      ...drain,
+      reading: {
+        ...drain.reading,
+        level: 48,
+        previousLevel: 46,
+        rainfall: 24,
+      },
+    };
+    const snapshot = buildHardwareOutputSnapshot(rainDrain, demoSettings, "FLOW-ESP32-01");
+    const heavyRainSms = formatHardwareSmsBody("HEAVY_RAIN", snapshot, "After heavy rain summary.");
+    expect(heavyRainSms).toContain("Event: HEAVY RAIN REPORT");
+    expect(heavyRainSms).toContain("Rainfall: 24.0 mm/h");
+    expect(heavyRainSms).toContain("Note: After heavy rain summary.");
+
+    const periodicSms = formatHardwareSmsBody("PERIODIC_4H", snapshot);
+    expect(periodicSms).toContain("Event: 4-HOUR HARDWARE STATUS");
   });
 });

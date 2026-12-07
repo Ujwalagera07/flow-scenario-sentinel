@@ -18,6 +18,8 @@ import { Route as DrainLocationsRouteImport } from './routes/drain-locations'
 import { Route as LiveMonitoringRouteImport } from './routes/live-monitoring'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SimulatorRouteImport } from './routes/simulator'
+import { Route as SmsAlertsRouteImport } from './routes/sms-alerts'
+import { Route as ApiSendSmsRouteImport } from './routes/api/send-sms'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -64,6 +66,16 @@ const SimulatorRoute = SimulatorRouteImport.update({
   path: '/simulator',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SmsAlertsRoute = SmsAlertsRouteImport.update({
+  id: '/sms-alerts',
+  path: '/sms-alerts',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSendSmsRoute = ApiSendSmsRouteImport.update({
+  id: '/api/send-sms',
+  path: '/api/send-sms',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -75,6 +87,8 @@ export interface FileRoutesByFullPath {
   '/live-monitoring': typeof LiveMonitoringRoute
   '/settings': typeof SettingsRoute
   '/simulator': typeof SimulatorRoute
+  '/sms-alerts': typeof SmsAlertsRoute
+  '/api/send-sms': typeof ApiSendSmsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -86,6 +100,8 @@ export interface FileRoutesByTo {
   '/live-monitoring': typeof LiveMonitoringRoute
   '/settings': typeof SettingsRoute
   '/simulator': typeof SimulatorRoute
+  '/sms-alerts': typeof SmsAlertsRoute
+  '/api/send-sms': typeof ApiSendSmsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -98,6 +114,8 @@ export interface FileRoutesById {
   '/live-monitoring': typeof LiveMonitoringRoute
   '/settings': typeof SettingsRoute
   '/simulator': typeof SimulatorRoute
+  '/sms-alerts': typeof SmsAlertsRoute
+  '/api/send-sms': typeof ApiSendSmsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -111,6 +129,8 @@ export interface FileRouteTypes {
     | '/live-monitoring'
     | '/settings'
     | '/simulator'
+    | '/sms-alerts'
+    | '/api/send-sms'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -122,6 +142,8 @@ export interface FileRouteTypes {
     | '/live-monitoring'
     | '/settings'
     | '/simulator'
+    | '/sms-alerts'
+    | '/api/send-sms'
   id:
     | '__root__'
     | '/'
@@ -133,6 +155,8 @@ export interface FileRouteTypes {
     | '/live-monitoring'
     | '/settings'
     | '/simulator'
+    | '/sms-alerts'
+    | '/api/send-sms'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -145,6 +169,8 @@ export interface RootRouteChildren {
   LiveMonitoringRoute: typeof LiveMonitoringRoute
   SettingsRoute: typeof SettingsRoute
   SimulatorRoute: typeof SimulatorRoute
+  SmsAlertsRoute: typeof SmsAlertsRoute
+  ApiSendSmsRoute: typeof ApiSendSmsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -212,6 +238,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SimulatorRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sms-alerts': {
+      id: '/sms-alerts'
+      path: '/sms-alerts'
+      fullPath: '/sms-alerts'
+      preLoaderRoute: typeof SmsAlertsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/send-sms': {
+      id: '/api/send-sms'
+      path: '/api/send-sms'
+      fullPath: '/api/send-sms'
+      preLoaderRoute: typeof ApiSendSmsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -225,6 +265,8 @@ const rootRouteChildren: RootRouteChildren = {
   LiveMonitoringRoute: LiveMonitoringRoute,
   SettingsRoute: SettingsRoute,
   SimulatorRoute: SimulatorRoute,
+  SmsAlertsRoute: SmsAlertsRoute,
+  ApiSendSmsRoute: ApiSendSmsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

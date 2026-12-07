@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   MapPin,
   Menu,
+  MessageSquareText,
   Radio,
   Search,
   Settings,
@@ -26,6 +27,7 @@ export const navigation = [
   { to: "/live-monitoring", label: "Live Monitoring", icon: Activity },
   { to: "/drain-locations", label: "Drain Locations", icon: MapPin },
   { to: "/alerts", label: "Alert Center", icon: Bell },
+  { to: "/sms-alerts", label: "SMS Alerts", icon: MessageSquareText },
   { to: "/analytics", label: "Analytics & Reports", icon: ChartNoAxesCombined },
   { to: "/device-health", label: "Device Health", icon: Cpu },
   { to: "/simulator", label: "Prototype Simulator", icon: FlaskConical },
@@ -64,7 +66,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         </div>
         <p className="nav-label">WORKSPACE</p>
         <nav>
-          {navigation.slice(0, 6).map((n) => (
+          {navigation.slice(0, 7).map((n) => (
             <Link
               key={n.to}
               to={n.to}
@@ -79,7 +81,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         </nav>
         <p className="nav-label tools-label">SYSTEM</p>
         <nav>
-          {navigation.slice(6).map((n) => (
+          {navigation.slice(7).map((n) => (
             <Link
               key={n.to}
               to={n.to}
