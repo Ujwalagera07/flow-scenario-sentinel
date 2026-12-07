@@ -9,6 +9,11 @@ export interface SensorReading {
   online: boolean;
   ultrasonicValid: boolean;
   unchangedMinutes: number;
+  rainPct?: number;
+  floatWet?: boolean;
+  hardwareState?: Condition;
+  hardwareMessage?: string;
+  sensorHeightCm?: number;
 }
 export interface DetectionSettings {
   dangerLevel: number;
@@ -45,6 +50,17 @@ export function classify(
   settings: DetectionSettings,
 ): { condition: Condition; reason: string; rate: number } {
   const rate = rateOfRise(reading);
+
+  // Use physical ESP32 hardware classification when reading originates from ESP32 node
+  if (reading.hardwareState) {
+    return {
+      condition: reading.hardwareState,
+      reason:
+        reading.hardwareMessage ||
+        `ESP32 hardware reported ${reading.hardwareState} at ${reading.level.toFixed(1)} cm depth.`,
+      rate,
+    };
+  }
 
   // 1. Validate sensor readings
   const invalidReading =
@@ -310,6 +326,95 @@ export const defaultSmsSettings: SmsSettings = {
   webhookUrl: "",
 };
 
+export const ESP32_STATES: readonly Condition[] = [
+  "NORMAL",
+  "RAIN ACTIVE",
+  "POSSIBLE BLOCKAGE",
+  "FLOOD WARNING",
+  "SENSOR FAULT",
+] as const;
+
+export interface Esp32HardwarePayload {
+  location: string;
+  state: Condition;
+  depth_cm: number;
+  rate_cm_min: number;
+  rain_pct: number;
+  float: boolean;
+  message: string;
+  timestamp: number;
+  sensor_height_cm: number;
+}
+
+/** Validates and normalizes JSON output emitted by the ESP32 /api endpoint. */
+export function normalizeEsp32Payload(raw: unknown): Esp32HardwarePayload | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+
+  const depth = Number(obj["depth_cm"]);
+  const rate = Number(obj["rate_cm_min"] ?? 0);
+  const rainPct = Number(obj["rain_pct"] ?? 0);
+  if (!Number.isFinite(depth) || !Number.isFinite(rate) || !Number.isFinite(rainPct)) {
+    return null;
+  }
+
+  let parsedState: Condition = "NORMAL";
+  if (typeof obj["state"] === "string") {
+    const upper = obj["state"].trim().toUpperCase();
+    if (ESP32_STATES.includes(upper as Condition)) {
+      parsedState = upper as Condition;
+    }
+  } else if (typeof obj["state"] === "number" && ESP32_STATES[obj["state"]]) {
+    parsedState = ESP32_STATES[obj["state"]] ?? "NORMAL";
+  }
+
+  const sensorHeight = Number(obj["sensor_height_cm"] ?? 10);
+  return {
+    location:
+      typeof obj["location"] === "string" && obj["location"].trim()
+        ? obj["location"].trim()
+        : "Location 2",
+    state: parsedState,
+    depth_cm: +Math.max(-1, depth).toFixed(1),
+    rate_cm_min: +rate.toFixed(2),
+    rain_pct: Math.max(0, Math.min(100, Math.round(rainPct))),
+    float: Boolean(obj["float"]),
+    message: typeof obj["message"] === "string" ? obj["message"] : "ESP32 telemetry received.",
+    timestamp:
+      typeof obj["timestamp"] === "number" && Number.isFinite(obj["timestamp"])
+        ? obj["timestamp"]
+        : Date.now(),
+    sensor_height_cm: Number.isFinite(sensorHeight) && sensorHeight > 0 ? sensorHeight : 10,
+  };
+}
+
+/** Converts ESP32 sketch JSON telemetry into the dashboard SensorReading model. */
+export function esp32ToSensorReading(
+  payload: Esp32HardwarePayload,
+  now = payload.timestamp || Date.now(),
+): SensorReading {
+  const safeDepth = Math.max(0, Math.min(150, payload.depth_cm));
+  const previousLevel = Math.max(0, Math.min(150, +(safeDepth - payload.rate_cm_min).toFixed(2)));
+  // Map 0-100% analog rain sensor (RAIN_HEAVY = 40%) to mm/h scale (40% -> 24 mm/h)
+  const rainfallMmH = +(payload.rain_pct * 0.6).toFixed(1);
+
+  return {
+    level: safeDepth,
+    previousLevel,
+    timestamp: now,
+    previousTimestamp: now - 60000,
+    rainfall: rainfallMmH,
+    online: true,
+    ultrasonicValid: payload.state !== "SENSOR FAULT",
+    unchangedMinutes: 0,
+    rainPct: payload.rain_pct,
+    floatWet: payload.float,
+    hardwareState: payload.state,
+    hardwareMessage: payload.message,
+    sensorHeightCm: payload.sensor_height_cm,
+  };
+}
+
 export interface HardwareOutputSnapshot {
   deviceId: string;
   drainId: string;
@@ -319,12 +424,20 @@ export interface HardwareOutputSnapshot {
   ultrasonicValid: boolean;
   waterLevelCm: number;
   ultrasonicDistanceCm: number;
+  sensorHeightCm: number;
   rainfallMmH: number;
+  rainPct: number;
   rateCmMin: number;
+  floatWet: boolean;
   waterContact: "Water detected" | "Dry contact" | "Unknown";
   buzzerState: "Active" | "Muted" | "Off";
+  buzzerPattern: "Off" | "Slow Beep" | "Fast Beep" | "Muted";
   ledState: "Warning LED On" | "Normal LED On" | "Offline";
+  ledGreen: "On" | "Off";
+  ledYellow: "Blink" | "Off";
+  ledRed: "Fast Blink" | "Blink" | "Off";
   gsmStatus: "SIM800L Ready" | "No GSM Link";
+  hardwareMessage?: string | undefined;
   timestamp: number;
 }
 
@@ -367,26 +480,63 @@ export function buildHardwareOutputSnapshot(
   const result = classify(drain.reading, settings);
   const valid = drain.reading.online && drain.reading.ultrasonicValid;
   const warning = result.condition === "POSSIBLE BLOCKAGE" || result.condition === "FLOOD WARNING";
+  const sensorHeight = drain.reading.sensorHeightCm ?? 150;
+  const floatWet =
+    typeof drain.reading.floatWet === "boolean"
+      ? drain.reading.floatWet
+      : drain.reading.level >= 50;
+  const rainPct =
+    typeof drain.reading.rainPct === "number"
+      ? drain.reading.rainPct
+      : Math.min(100, Math.round(drain.reading.rainfall / 0.6));
+
+  const ledGreen: HardwareOutputSnapshot["ledGreen"] =
+    drain.reading.online && result.condition === "NORMAL" ? "On" : "Off";
+  const ledYellow: HardwareOutputSnapshot["ledYellow"] =
+    drain.reading.online &&
+    (result.condition === "RAIN ACTIVE" || result.condition === "POSSIBLE BLOCKAGE")
+      ? "Blink"
+      : "Off";
+  const ledRed: HardwareOutputSnapshot["ledRed"] = !drain.reading.online
+    ? "Blink"
+    : result.condition === "FLOOD WARNING"
+      ? "Fast Blink"
+      : result.condition === "SENSOR FAULT"
+        ? "Blink"
+        : "Off";
+
+  const buzzerPattern: HardwareOutputSnapshot["buzzerPattern"] =
+    !drain.reading.online || !warning
+      ? "Off"
+      : alertAcknowledged
+        ? "Muted"
+        : result.condition === "FLOOD WARNING"
+          ? "Fast Beep"
+          : "Slow Beep";
 
   return {
     deviceId,
     drainId: drain.id,
-    drainName: drain.name,
+    drainName: drain.reading.hardwareState ? drain.name : drain.name,
     condition: result.condition,
     online: drain.reading.online,
     ultrasonicValid: drain.reading.ultrasonicValid,
     waterLevelCm: valid ? +drain.reading.level.toFixed(1) : 0,
-    ultrasonicDistanceCm: valid ? +(150 - drain.reading.level).toFixed(1) : 0,
+    ultrasonicDistanceCm: valid ? +Math.max(0, sensorHeight - drain.reading.level).toFixed(1) : 0,
+    sensorHeightCm: sensorHeight,
     rainfallMmH: +drain.reading.rainfall.toFixed(1),
-    rateCmMin: valid ? +result.rate.toFixed(1) : 0,
-    waterContact: !drain.reading.online
-      ? "Unknown"
-      : drain.reading.level >= 50
-        ? "Water detected"
-        : "Dry contact",
+    rainPct,
+    rateCmMin: valid ? +result.rate.toFixed(2) : 0,
+    floatWet,
+    waterContact: !drain.reading.online ? "Unknown" : floatWet ? "Water detected" : "Dry contact",
     buzzerState: !drain.reading.online || !warning ? "Off" : alertAcknowledged ? "Muted" : "Active",
+    buzzerPattern,
     ledState: !drain.reading.online ? "Offline" : warning ? "Warning LED On" : "Normal LED On",
+    ledGreen,
+    ledYellow,
+    ledRed,
     gsmStatus: drain.reading.online ? "SIM800L Ready" : "No GSM Link",
+    hardwareMessage: drain.reading.hardwareMessage,
     timestamp: drain.reading.timestamp,
   };
 }
@@ -423,11 +573,15 @@ export function formatHardwareSmsBody(
     `Drain: ${snapshot.drainName} (${snapshot.drainId})`,
     `Status: ${snapshot.condition}`,
     `Water Level: ${levelLine}`,
-    `Rate of Rise: ${ratePrefix}${snapshot.rateCmMin.toFixed(1)} cm/min`,
-    `Rainfall: ${snapshot.rainfallMmH.toFixed(1)} mm/h | Contact: ${snapshot.waterContact}`,
+    `Rate of Rise: ${ratePrefix}${snapshot.rateCmMin.toFixed(2)} cm/min`,
+    `Rain: ${snapshot.rainPct}% (${snapshot.rainfallMmH.toFixed(1)} mm/h) | Float: ${snapshot.floatWet ? "WET" : "dry"}`,
     `HW Output: Buzzer ${snapshot.buzzerState.toUpperCase()} | ${snapshot.ledState}`,
+    `LEDs: G=${snapshot.ledGreen.toUpperCase()} Y=${snapshot.ledYellow.toUpperCase()} R=${snapshot.ledRed.toUpperCase()} | Buzzer=${snapshot.buzzerPattern.toUpperCase()}`,
   ];
 
+  if (snapshot.hardwareMessage) {
+    lines.push(`ESP32 Msg: ${snapshot.hardwareMessage}`);
+  }
   if (extraNote) {
     lines.push(`Note: ${extraNote}`);
   }

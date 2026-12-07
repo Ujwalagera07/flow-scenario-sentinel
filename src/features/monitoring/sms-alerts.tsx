@@ -465,21 +465,22 @@ export function SmsAlertsPage() {
                 </strong>
               </div>
               <div className="info-row">
-                <span>Rate of rise &amp; rainfall</span>
+                <span>Rate of rise &amp; rain sensor</span>
                 <strong>
                   {liveSnapshot.rateCmMin > 0 ? "+" : ""}
-                  {liveSnapshot.rateCmMin.toFixed(1)} cm/min · {liveSnapshot.rainfallMmH.toFixed(1)}{" "}
-                  mm/h
+                  {liveSnapshot.rateCmMin.toFixed(2)} cm/min · {liveSnapshot.rainPct}% (
+                  {liveSnapshot.rainfallMmH.toFixed(1)} mm/h)
                 </strong>
               </div>
               <div className="info-row">
-                <span>Water-contact sensor</span>
-                <strong>{liveSnapshot.waterContact}</strong>
+                <span>Float / water-contact switch</span>
+                <strong>{liveSnapshot.floatWet ? "WET (Water detected)" : "dry"}</strong>
               </div>
               <div className="info-row">
-                <span>Actuator outputs</span>
+                <span>3-LED &amp; buzzer outputs</span>
                 <strong>
-                  Buzzer: {liveSnapshot.buzzerState} · {liveSnapshot.ledState}
+                  G:{liveSnapshot.ledGreen} · Y:{liveSnapshot.ledYellow} · R:{liveSnapshot.ledRed} ·
+                  Buzzer: {liveSnapshot.buzzerPattern}
                 </strong>
               </div>
             </div>

@@ -8,10 +8,12 @@ import {
   createDrains,
   defaultSmsSettings,
   demoSettings,
+  esp32ToSensorReading,
   formatHardwareSmsBody,
   FOUR_HOURS_MS,
   isValidPhoneNumber,
   makeHistory,
+  normalizeEsp32Payload,
   normalizePhoneNumber,
   scenarios,
   seedTime,
@@ -19,6 +21,7 @@ import {
   type DetectionSettings,
   type Drain,
   type DrainAlert,
+  type Esp32HardwarePayload,
   type SensorReading,
   type SmsMessageLog,
   type SmsSettings,
@@ -50,6 +53,20 @@ export interface HardwareStatus {
   deviceId: string;
   error: string | null;
 }
+
+export interface HardwareSourceConfig {
+  kind: "backend" | "esp32-ip" | "thingspeak";
+  esp32Url: string;
+  channelId: string;
+  readApiKey: string;
+}
+
+const initialHardwareSource: HardwareSourceConfig = {
+  kind: "backend",
+  esp32Url: "http://192.168.4.1/api",
+  channelId: "",
+  readApiKey: "",
+};
 
 const initialHardwareStatus: HardwareStatus = {
   connected: false,
@@ -122,7 +139,11 @@ interface MonitoringState {
   mode: OperatingMode;
   setMode: (mode: OperatingMode) => void;
   hardwareStatus: HardwareStatus;
-  receiveHardwareReading: (reading: SensorReading) => void;
+  hardwareSource: HardwareSourceConfig;
+  setHardwareSource: (next: HardwareSourceConfig) => void;
+  receiveHardwareReading: (reading: SensorReading, locationName?: string) => void;
+  pushEsp32Payload: (raw: unknown) => Promise<boolean>;
+  syncHardwareNow: () => Promise<void>;
 
   // Hardware SMS notifications
   smsSettings: SmsSettings;
@@ -156,6 +177,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<OperatingMode>("SIMULATION");
 
   const [hardwareStatus, setHardwareStatus] = useState<HardwareStatus>(initialHardwareStatus);
+  const [hardwareSource, setHardwareSource] = useState<HardwareSourceConfig>(initialHardwareSource);
 
   // Hardware SMS state
   const [smsSettings, setSmsSettings] = useState<SmsSettings>(defaultSmsSettings);
@@ -188,6 +210,11 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
 
   const hardwareStatusRef = useRef(hardwareStatus);
   hardwareStatusRef.current = hardwareStatus;
+
+  const hardwareSourceRef = useRef(hardwareSource);
+  hardwareSourceRef.current = hardwareSource;
+
+  const lastHardwareTimestampRef = useRef<number>(0);
 
   const prevConditionRef = useRef<Record<string, Condition>>(buildInitialConditionMap());
   const heavyRainRef = useRef<
@@ -515,6 +542,100 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   }, [mode]);
 
   // ========================================
+  // LIVE ESP32 / THINGSPEAK / BACKEND POLLING
+  // ========================================
+
+  async function syncHardwareNow() {
+    const src = hardwareSourceRef.current;
+    try {
+      let rawPayload: unknown = null;
+
+      if (src.kind === "esp32-ip") {
+        const targetUrl = src.esp32Url.trim();
+        if (!targetUrl) return;
+        const res = await fetch(targetUrl, { signal: AbortSignal.timeout(4000) });
+        if (!res.ok) throw new Error(`ESP32 returned HTTP ${res.status}`);
+        rawPayload = await res.json();
+      } else if (src.kind === "thingspeak") {
+        const ch = src.channelId.trim();
+        if (!ch) return;
+        const res = await fetch(
+          `/api/hardware?channelId=${encodeURIComponent(ch)}&apiKey=${encodeURIComponent(src.readApiKey.trim())}`,
+          { signal: AbortSignal.timeout(8000) },
+        );
+        const data = (await res.json()) as { ok?: boolean; latest?: unknown; error?: string };
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        rawPayload = data.latest;
+      } else {
+        const res = await fetch("/api/hardware", { signal: AbortSignal.timeout(4000) });
+        const data = (await res.json()) as { ok?: boolean; latest?: unknown };
+        if (!res.ok || !data.ok || !data.latest) return;
+        rawPayload = data.latest;
+      }
+
+      const normalized = normalizeEsp32Payload(rawPayload);
+      if (!normalized) throw new Error("Invalid ESP32 JSON format");
+      if (normalized.timestamp <= lastHardwareTimestampRef.current && src.kind === "backend") {
+        return;
+      }
+      lastHardwareTimestampRef.current = normalized.timestamp;
+      receiveHardwareReading(esp32ToSensorReading(normalized), normalized.location);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to reach ESP32 hardware";
+      setHardwareStatus((current) => ({
+        ...current,
+        connected: false,
+        error: msg,
+      }));
+    }
+  }
+
+  async function pushEsp32Payload(raw: unknown): Promise<boolean> {
+    const normalized = normalizeEsp32Payload(raw);
+    if (!normalized) {
+      toast.error("Invalid ESP32 JSON payload");
+      return false;
+    }
+
+    const activeSms = smsSettingsRef.current;
+    const recipient = isValidPhoneNumber(activeSms.mobileNumber)
+      ? normalizePhoneNumber(activeSms.mobileNumber)
+      : undefined;
+
+    try {
+      await fetch("/api/hardware", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...normalized,
+          to: recipient,
+          webhookUrl: activeSms.webhookUrl.trim() || undefined,
+          deviceId: hardwareStatusRef.current.deviceId,
+        }),
+      });
+    } catch {
+      // Still apply reading locally even if network call fails
+    }
+
+    setMode("HARDWARE");
+    setSelectedId(HARDWARE_DRAIN_ID);
+    lastHardwareTimestampRef.current = normalized.timestamp;
+    receiveHardwareReading(esp32ToSensorReading(normalized), normalized.location);
+    return true;
+  }
+
+  useEffect(() => {
+    if (mode !== "HARDWARE") return;
+
+    void syncHardwareNow();
+    const timer = setInterval(() => {
+      void syncHardwareNow();
+    }, 2000);
+
+    return () => clearInterval(timer);
+  }, [mode, hardwareSource]);
+
+  // ========================================
   // APPLY SENSOR READING
   // ========================================
 
@@ -618,7 +739,16 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
         dispatchSms("FLOOD_WARNING", drain, reading, "Danger water level reached.", true);
       }
 
-      if (reading.rainfall >= activeSms.heavyRainThreshold) {
+      const isHeavyRain =
+        typeof reading.rainPct === "number"
+          ? reading.rainPct >= 40
+          : reading.rainfall >= activeSms.heavyRainThreshold;
+      const isRainStopped =
+        typeof reading.rainPct === "number"
+          ? reading.rainPct < 10
+          : reading.rainfall <= currentSettings.littleRain;
+
+      if (isHeavyRain) {
         if (!rainState.active) {
           heavyRainRef.current[drainId] = {
             active: true,
@@ -630,7 +760,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
               "HEAVY_RAIN",
               drain,
               reading,
-              `Heavy rainfall (${reading.rainfall.toFixed(1)} mm/h) detected; post-rain report will send once rain subsides.`,
+              `Heavy rainfall (${typeof reading.rainPct === "number" ? `${reading.rainPct}% / ` : ""}${reading.rainfall.toFixed(1)} mm/h) detected; post-rain report will send once rain subsides.`,
               true,
             );
           }
@@ -641,7 +771,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
             peakLevel: Math.max(rainState.peakLevel, reading.level),
           };
         }
-      } else if (rainState.active && reading.rainfall <= currentSettings.littleRain) {
+      } else if (rainState.active && isRainStopped) {
         heavyRainRef.current[drainId] = { active: false, peakRain: 0, peakLevel: 0 };
         if (activeSms.notifyAfterHeavyRain) {
           dispatchSms(
@@ -714,13 +844,23 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   // RECEIVE REAL HARDWARE DATA
   // ========================================
 
-  function receiveHardwareReading(reading: SensorReading) {
+  function receiveHardwareReading(reading: SensorReading, locationName?: string) {
     setHardwareStatus({
       connected: reading.online,
       lastSeen: Date.now(),
       deviceId: "FLOW-ESP32-01",
       error: reading.online ? null : "ESP32 is offline.",
     });
+
+    if (locationName) {
+      setDrains((current) =>
+        current.map((d) =>
+          d.id === HARDWARE_DRAIN_ID
+            ? { ...d, name: locationName, area: "ESP32 Hardware Node" }
+            : d,
+        ),
+      );
+    }
 
     setScenario("hardware");
 
@@ -829,7 +969,11 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
         mode,
         setMode,
         hardwareStatus,
+        hardwareSource,
+        setHardwareSource,
         receiveHardwareReading,
+        pushEsp32Payload,
+        syncHardwareNow,
 
         smsSettings,
         updateSmsSettings,

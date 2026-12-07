@@ -29,6 +29,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import {
+  buildHardwareOutputSnapshot,
   classify,
   demoSettings,
   isValidPhoneNumber,
@@ -48,7 +49,8 @@ import {
   WaterChart,
 } from "./ui";
 function SelectedCondition() {
-  const { drains, selectedId, settings, alerts, smsSettings, smsBackendStatus } = useMonitoring();
+  const { drains, selectedId, settings, alerts, smsSettings, smsBackendStatus, hardwareStatus } =
+    useMonitoring();
   const d = drains.find((d) => d.id === selectedId);
   if (!d) return null;
   const r = classify(d.reading, settings);
@@ -58,6 +60,7 @@ function SelectedCondition() {
   );
   const active = matching.some((a) => a.status === "Active");
   const acknowledged = matching.length > 0 && !active;
+  const snap = buildHardwareOutputSnapshot(d, settings, hardwareStatus.deviceId, acknowledged);
   const hasSmsNumber = isValidPhoneNumber(smsSettings.mobileNumber);
   const hasRecipient = hasSmsNumber || Boolean(smsBackendStatus?.hasFixedNumber);
   const smsLabel = hasSmsNumber
@@ -73,11 +76,15 @@ function SelectedCondition() {
       <div className="hardware-indicators">
         <div className={warning && active ? "is-active" : acknowledged ? "is-acknowledged" : ""}>
           <Volume2 size={14} />
-          Buzzer: {warning && active ? "Active" : "Off"}
+          Buzzer: {snap.buzzerPattern}
         </div>
         <div className={warning ? "is-active" : ""}>
           <Lightbulb size={14} />
-          Warning LED: {warning ? "On" : "Off"}
+          LEDs: G:{snap.ledGreen} · Y:{snap.ledYellow} · R:{snap.ledRed}
+        </div>
+        <div className={snap.floatWet ? "is-active" : ""}>
+          <Droplets size={14} />
+          Float: {snap.floatWet ? "WET" : "dry"}
         </div>
         <Link
           to="/sms-alerts"
@@ -88,8 +95,8 @@ function SelectedCondition() {
         </Link>
       </div>
       <p className="mt-3 text-xs">
-        Simulated outputs ·{" "}
-        {acknowledged ? "Warning acknowledged; buzzer muted" : "No physical hardware connected"}
+        {d.reading.hardwareState ? "ESP32 hardware telemetry" : "Simulated outputs"} ·{" "}
+        {acknowledged ? "Warning acknowledged; buzzer muted" : "ESP32 pins 25/26/27/32/33"}
       </p>
     </div>
   );
@@ -185,25 +192,45 @@ export function LiveMonitoring() {
           </div>
         </section>
         <section className="panel">
-          <SectionTitle title="Sensor readings" subtitle="Sample device telemetry" />
+          <SectionTitle title="Sensor readings" subtitle="ESP32 &amp; sensor telemetry" />
           <div className="content-pad">
             <div className="info-row">
               <span>Ultrasonic distance</span>
-              <strong>{valid ? `${(150 - d.reading.level).toFixed(1)} cm` : "Unavailable"}</strong>
-            </div>
-            <div className="info-row">
-              <span>Water-contact sensor</span>
               <strong>
-                {valid ? (d.reading.level >= 50 ? "Water detected" : "Dry") : "Unknown"}
+                {valid
+                  ? `${Math.max(0, (d.reading.sensorHeightCm ?? 150) - d.reading.level).toFixed(1)} cm`
+                  : "Unavailable"}
               </strong>
             </div>
             <div className="info-row">
-              <span>Rainfall status</span>
-              <strong>{d.reading.rainfall > 0 ? "Rain detected" : "No rainfall"}</strong>
+              <span>Float / water-contact switch</span>
+              <strong>
+                {valid
+                  ? (d.reading.floatWet ?? d.reading.level >= 50)
+                    ? "WET (Water detected)"
+                    : "dry"
+                  : "Unknown"}
+              </strong>
+            </div>
+            <div className="info-row">
+              <span>Rain sensor module</span>
+              <strong>
+                {typeof d.reading.rainPct === "number"
+                  ? `${d.reading.rainPct}% (${d.reading.rainfall.toFixed(1)} mm/h)`
+                  : d.reading.rainfall > 0
+                    ? `Rain (${d.reading.rainfall.toFixed(1)} mm/h)`
+                    : "Dry (0%)"}
+              </strong>
             </div>
             <div className="info-row">
               <span>ESP32 connection</span>
-              <strong>{d.reading.online ? "Online (simulated)" : "Disconnected"}</strong>
+              <strong>
+                {d.reading.online
+                  ? d.reading.hardwareState
+                    ? "Online (ESP32)"
+                    : "Online (simulated)"
+                  : "Disconnected"}
+              </strong>
             </div>
             <div className="info-row">
               <span>Ultrasonic health</span>
@@ -810,7 +837,21 @@ export function Analytics() {
   );
 }
 export function DeviceHealth() {
-  const { drains, selectedId, settings, alerts, smsSettings, smsBackendStatus } = useMonitoring();
+  const {
+    drains,
+    selectedId,
+    settings,
+    alerts,
+    smsSettings,
+    smsBackendStatus,
+    mode,
+    setMode,
+    hardwareStatus,
+    hardwareSource,
+    setHardwareSource,
+    pushEsp32Payload,
+    syncHardwareNow,
+  } = useMonitoring();
   const d = drains.find((d) => d.id === selectedId);
   if (!d) return null;
   const r = classify(d.reading, settings);
@@ -818,61 +859,65 @@ export function DeviceHealth() {
   const active = alerts.some(
     (a) => a.drainId === d.id && a.condition === r.condition && a.status === "Active",
   );
+  const snap = buildHardwareOutputSnapshot(
+    d,
+    settings,
+    hardwareStatus.deviceId,
+    warning && !active,
+  );
   const hasSmsNumber = isValidPhoneNumber(smsSettings.mobileNumber);
   const hasRecipient = hasSmsNumber || Boolean(smsBackendStatus?.hasFixedNumber);
   const devices = [
     {
       name: "ESP32 Wi-Fi controller",
-      model: "Wireless telemetry controller",
+      model: "30-pin ESP32 DevKit · /api JSON",
       icon: Cpu,
       healthy: d.reading.online,
       reading: d.reading.online ? "Connected" : "Disconnected",
     },
     {
       name: "HC-SR04 ultrasonic sensor",
-      model: "Non-contact water-level sensor",
+      model: "GPIO 5 (TRIG) / GPIO 18 (ECHO)",
       icon: Radio,
       healthy: d.reading.online && d.reading.ultrasonicValid,
       reading:
         d.reading.online && d.reading.ultrasonicValid
-          ? `${(150 - d.reading.level).toFixed(1)} cm distance`
+          ? `${snap.waterLevelCm.toFixed(1)} cm depth (${snap.ultrasonicDistanceCm.toFixed(1)} cm dist)`
           : "Reading unavailable",
     },
     {
       name: "Rain sensor module",
-      model: "Rainfall detection and intensity",
+      model: "GPIO 34 analog (Light 10% · Heavy 40%)",
       icon: CloudRain,
       healthy: d.reading.online,
-      reading: d.reading.online ? `${d.reading.rainfall} mm/h` : "Reading unavailable",
+      reading: d.reading.online ? `${snap.rainPct}% (${snap.rainfallMmH} mm/h)` : "Unavailable",
     },
     {
-      name: "Water-contact sensor",
-      model: "High-water contact / float sensor",
+      name: "Float / water-contact switch",
+      model: "GPIO 27 (INPUT_PULLUP · WET when LOW)",
       icon: Droplets,
       healthy: d.reading.online,
-      reading: d.reading.online
-        ? d.reading.level >= 50
-          ? "Water detected"
-          : "Dry contact"
-        : "Reading unavailable",
+      reading: d.reading.online ? (snap.floatWet ? "WET (Triggered)" : "dry") : "Unavailable",
     },
     {
       name: "Warning buzzer",
-      model: "Simulated audible warning output",
+      model: "GPIO 25 (Slow=Blockage · Fast=Flood)",
       icon: Volume2,
       healthy: d.reading.online,
-      reading: d.reading.online ? (warning && active ? "Buzzer active" : "Standby") : "Offline",
+      reading: d.reading.online ? snap.buzzerPattern : "Offline",
     },
     {
-      name: "Warning LEDs",
-      model: "Simulated visual warning output",
+      name: "3-LED status array",
+      model: "G:26 (Normal) · Y:33 (Rain/Block) · R:32 (Flood)",
       icon: Lightbulb,
       healthy: d.reading.online,
-      reading: d.reading.online ? (warning ? "Warning LED on" : "Normal LED on") : "Offline",
+      reading: d.reading.online
+        ? `G:${snap.ledGreen} · Y:${snap.ledYellow} · R:${snap.ledRed}`
+        : "Offline",
     },
     {
       name: "SIM800L GSM / SMS module",
-      model: "Heavy rain, blockage & 4-hour SMS gateway",
+      model: "Heavy rain (40%+), blockage & 4-hour SMS",
       icon: MessageSquareText,
       healthy: d.reading.online && hasRecipient && smsSettings.enabled,
       reading: !d.reading.online
@@ -888,9 +933,17 @@ export function DeviceHealth() {
     <>
       <PageHeading
         title="Device Health"
-        description="Inspect controller connectivity and the condition of every sensor."
+        description="Inspect ESP32 GPIO outputs, live hardware telemetry, and sensor health."
       >
         <DrainSelect />
+        <Button
+          variant={mode === "HARDWARE" ? "default" : "outline"}
+          size="sm"
+          onClick={() => setMode(mode === "HARDWARE" ? "SIMULATION" : "HARDWARE")}
+        >
+          <Cpu size={15} />
+          {mode === "HARDWARE" ? "ESP32 Live Mode" : "Switch to ESP32 Mode"}
+        </Button>
         <Button asChild variant="outline" size="sm">
           <Link to="/sms-alerts">
             <MessageSquareText size={15} />
@@ -901,9 +954,18 @@ export function DeviceHealth() {
       <div className="operational-banner">
         <Cpu />
         <div>
-          <strong>Virtual devices only</strong>
+          <strong>
+            {mode === "HARDWARE"
+              ? hardwareStatus.connected
+                ? `Connected to ${hardwareStatus.deviceId} (${d.name})`
+                : "ESP32 Hardware Mode active — waiting for /api telemetry"
+              : "Simulation Mode active"}
+          </strong>
           <p>
-            These indicators represent simulated ESP32 hardware. No physical devices are connected.
+            {mode === "HARDWARE"
+              ? hardwareStatus.error ||
+                "Polling ESP32 telemetry every 2s. Blockage, heavy rain (>=40%), and 4h SMS rules run automatically."
+              : "Switch to ESP32 Mode or test an ESP32 JSON payload below to drive live hardware outputs and SMS."}
           </p>
         </div>
         <span className="banner-right">
@@ -929,12 +991,149 @@ export function DeviceHealth() {
               {d.name} · {d.id}
             </p>
             <div className="device-footer">
-              <span>Simulated device</span>
+              <span>{d.reading.hardwareState ? "ESP32 Hardware" : "Simulated device"}</span>
               <span>{timeLabel(d.reading.timestamp)}</span>
             </div>
           </article>
         ))}
       </div>
+      <section className="panel mt-section">
+        <SectionTitle
+          title="ESP32 hardware bridge &amp; live /api test"
+          subtitle="Connect your ESP32 DevKit via POST /api/hardware, local Wi-Fi /api, or ThingSpeak (field1–field4)"
+          action={
+            <Button variant="outline" size="sm" onClick={() => void syncHardwareNow()}>
+              <RefreshCw size={14} />
+              Sync now
+            </Button>
+          }
+        />
+        <div className="content-pad">
+          <div className="settings-form">
+            <div className="setting-field">
+              <label htmlFor="hw-source-kind">Hardware data source</label>
+              <select
+                id="hw-source-kind"
+                className="filter-select"
+                value={hardwareSource.kind}
+                onChange={(e) =>
+                  setHardwareSource({
+                    ...hardwareSource,
+                    kind: e.target.value as "backend" | "esp32-ip" | "thingspeak",
+                  })
+                }
+              >
+                <option value="backend">Cloud Push (POST /api/hardware)</option>
+                <option value="esp32-ip">Local ESP32 Wi-Fi (http://IP/api)</option>
+                <option value="thingspeak">ThingSpeak Channel (field1–field4)</option>
+              </select>
+              <small>
+                Cloud Push and ThingSpeak work over HTTPS on Vercel without browser mixed-content
+                blocks.
+              </small>
+            </div>
+            {hardwareSource.kind === "esp32-ip" && (
+              <div className="setting-field">
+                <label htmlFor="hw-esp32-url">ESP32 /api URL</label>
+                <input
+                  id="hw-esp32-url"
+                  type="url"
+                  value={hardwareSource.esp32Url}
+                  onChange={(e) =>
+                    setHardwareSource({ ...hardwareSource, esp32Url: e.target.value })
+                  }
+                />
+                <small>Example: http://192.168.4.1/api (AP mode) or local IP.</small>
+              </div>
+            )}
+            {hardwareSource.kind === "thingspeak" && (
+              <div className="setting-field">
+                <label htmlFor="hw-ts-channel">ThingSpeak Channel ID</label>
+                <input
+                  id="hw-ts-channel"
+                  placeholder="e.g. 2745190"
+                  value={hardwareSource.channelId}
+                  onChange={(e) =>
+                    setHardwareSource({ ...hardwareSource, channelId: e.target.value })
+                  }
+                />
+                <small>Reads field1=depth_cm, field2=rate, field3=rain_pct, field4=state.</small>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2 mt-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void pushEsp32Payload({
+                  location: "Location 2",
+                  state: "NORMAL",
+                  depth_cm: 1.4,
+                  rate_cm_min: -0.35,
+                  rain_pct: 4,
+                  float: false,
+                  message: "Normal.",
+                })
+              }
+            >
+              Send ESP32 Normal
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void pushEsp32Payload({
+                  location: "Location 2",
+                  state: "RAIN ACTIVE",
+                  depth_cm: 2.8,
+                  rate_cm_min: 0.45,
+                  rain_pct: 52,
+                  float: false,
+                  message: "Rain detected. Drain level being monitored.",
+                })
+              }
+            >
+              Send ESP32 Heavy Rain (52%)
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void pushEsp32Payload({
+                  location: "Location 2",
+                  state: "POSSIBLE BLOCKAGE",
+                  depth_cm: 4.5,
+                  rate_cm_min: 1.85,
+                  rain_pct: 12,
+                  float: false,
+                  message:
+                    "Possible drain blockage: water level rising rapidly at Location 2. Inspect the drain inlet.",
+                })
+              }
+            >
+              Send ESP32 Blockage
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void pushEsp32Payload({
+                  location: "Location 2",
+                  state: "FLOOD WARNING",
+                  depth_cm: 6.4,
+                  rate_cm_min: 2.1,
+                  rain_pct: 68,
+                  float: true,
+                  message: "Flood warning at Location 2: water level dangerous.",
+                })
+              }
+            >
+              Send ESP32 Flood (Float WET)
+            </Button>
+          </div>
+        </div>
+      </section>
       {r.condition === "SENSOR FAULT" && (
         <div className="mt-section condition-panel">
           <h3 className="flex gap-2 items-center">

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { ingestEsp32HardwareReading } from "@/lib/hardware-store";
 import { getSmsBackendStatus, processSmsDispatch } from "@/lib/sms-server";
 
 const envKeys = [
@@ -82,5 +83,26 @@ describe("SMS backend dispatcher", () => {
 
     expect(result.statusCode).toBe(400);
     expect(result.body.ok).toBe(false);
+  });
+
+  it("ingests ESP32 hardware JSON and triggers blockage SMS to given number", async () => {
+    const res = await ingestEsp32HardwareReading(
+      {
+        location: "Location 2",
+        state: "POSSIBLE BLOCKAGE",
+        depth_cm: 4.5,
+        rate_cm_min: 1.85,
+        rain_pct: 12,
+        float: false,
+        message: "Possible drain blockage at Location 2",
+      },
+      { to: "+919876543210" },
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.smsTriggered).toBe("BLOCKAGE");
+    expect(res.body.smsResult?.ok).toBe(true);
+    expect(res.body.smsResult?.to).toBe("+919876543210");
   });
 });

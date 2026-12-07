@@ -4,8 +4,10 @@ import {
   classify,
   createDrains,
   demoSettings,
+  esp32ToSensorReading,
   formatHardwareSmsBody,
   isValidPhoneNumber,
+  normalizeEsp32Payload,
   normalizePhoneNumber,
   rateOfRise,
   scenarios,
@@ -118,10 +120,38 @@ describe("Hardware SMS engine helpers", () => {
     const snapshot = buildHardwareOutputSnapshot(rainDrain, demoSettings, "FLOW-ESP32-01");
     const heavyRainSms = formatHardwareSmsBody("HEAVY_RAIN", snapshot, "After heavy rain summary.");
     expect(heavyRainSms).toContain("Event: HEAVY RAIN REPORT");
-    expect(heavyRainSms).toContain("Rainfall: 24.0 mm/h");
+    expect(heavyRainSms).toContain("Rain: 40% (24.0 mm/h)");
     expect(heavyRainSms).toContain("Note: After heavy rain summary.");
 
     const periodicSms = formatHardwareSmsBody("PERIODIC_4H", snapshot);
     expect(periodicSms).toContain("Event: 4-HOUR HARDWARE STATUS");
+  });
+
+  it("parses ESP32 /api JSON and preserves 3-LED, float, and buzzer outputs", () => {
+    const payload = normalizeEsp32Payload({
+      location: "Location 2",
+      state: "POSSIBLE BLOCKAGE",
+      depth_cm: 4.2,
+      rate_cm_min: 1.85,
+      rain_pct: 12,
+      float: false,
+      message: "Possible drain blockage: water level rising rapidly at Location 2.",
+    });
+    expect(payload).not.toBeNull();
+    if (!payload) throw new Error("Expected normalized payload");
+
+    const reading = esp32ToSensorReading(payload);
+    const classified = classify(reading, demoSettings);
+    expect(classified.condition).toBe("POSSIBLE BLOCKAGE");
+
+    const drain = createDrains()[0];
+    if (!drain) throw new Error("Missing drain");
+    const snap = buildHardwareOutputSnapshot({ ...drain, reading }, demoSettings, "FLOW-ESP32-01");
+    expect(snap.ledGreen).toBe("Off");
+    expect(snap.ledYellow).toBe("Blink");
+    expect(snap.ledRed).toBe("Off");
+    expect(snap.buzzerPattern).toBe("Slow Beep");
+    expect(snap.rainPct).toBe(12);
+    expect(snap.floatWet).toBe(false);
   });
 });

@@ -6,14 +6,14 @@ import {
 } from "@/features/monitoring/engine";
 
 export interface SendSmsRequestBody {
-  to?: string;
-  message?: string;
-  trigger?: SmsTriggerType | string;
-  deviceId?: string;
-  drainId?: string;
-  drainName?: string;
-  webhookUrl?: string;
-  hardwareOutput?: Partial<HardwareOutputSnapshot>;
+  to?: string | undefined;
+  message?: string | undefined;
+  trigger?: SmsTriggerType | string | undefined;
+  deviceId?: string | undefined;
+  drainId?: string | undefined;
+  drainName?: string | undefined;
+  webhookUrl?: string | undefined;
+  hardwareOutput?: Partial<HardwareOutputSnapshot> | undefined;
 }
 
 export type SmsBackendProvider = "twilio" | "fast2sms" | "webhook" | "sim800l-gateway";
