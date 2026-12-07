@@ -105,4 +105,29 @@ describe("SMS backend dispatcher", () => {
     expect(res.body.smsResult?.ok).toBe(true);
     expect(res.body.smsResult?.to).toBe("+919876543210");
   });
+
+  it("dispatches free mobile push via ntfy topic without needing a paid SMS API", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ id: "ntfy-test-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+
+    try {
+      const res = await processSmsDispatch({
+        ntfyTopic: "flowdefender-4733",
+        trigger: "BLOCKAGE",
+        drainName: "Location 2",
+        message: "Blockage detected!",
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.mode).toBe("mobile-push");
+      expect(res.body.provider).toBe("ntfy");
+      expect(res.body.status).toContain("ntfy:flowdefender-4733");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

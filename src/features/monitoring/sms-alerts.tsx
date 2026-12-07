@@ -69,10 +69,17 @@ export function SmsAlertsPage() {
   const [phoneError, setPhoneError] = useState("");
   const [previewMode, setPreviewMode] = useState<"CURRENT" | "HEAVY_RAIN" | "BLOCKAGE">("CURRENT");
   const [logFilter, setLogFilter] = useState<string>("all");
+  const [notifPerm, setNotifPerm] = useState<string>("default");
 
   useEffect(() => {
     setDraft(smsSettings);
   }, [smsSettings]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      setNotifPerm(window.Notification.permission);
+    }
+  }, []);
 
   const activeDrainId = mode === "HARDWARE" ? HARDWARE_DRAIN_ID : selectedId;
   const drain = drains.find((d) => d.id === activeDrainId) ?? drains[0];
@@ -143,13 +150,40 @@ export function SmsAlertsPage() {
 
   const hasValidSavedNumber = isValidPhoneNumber(smsSettings.mobileNumber);
   const hasFixedServerNumber = Boolean(smsBackendStatus?.hasFixedNumber);
-  const hasAnyRecipient = hasValidSavedNumber || hasFixedServerNumber;
+  const hasNtfy = Boolean(smsSettings.ntfyTopic.trim() || smsBackendStatus?.hasNtfyTopic);
+  const hasTelegram = Boolean(
+    (smsSettings.telegramBotToken.trim() && smsSettings.telegramChatId.trim()) ||
+    smsBackendStatus?.hasTelegram,
+  );
+  const hasAnyRecipient = hasValidSavedNumber || hasFixedServerNumber || hasNtfy || hasTelegram;
   const activeRecipientDisplay = hasValidSavedNumber
-    ? smsSettings.mobileNumber
-    : hasFixedServerNumber
-      ? `Fixed (${smsBackendStatus?.fixedNumberMasked ?? "Server default"})`
-      : "Not set";
+    ? smsSettings.ntfyTopic.trim()
+      ? `${smsSettings.mobileNumber} + ntfy`
+      : smsSettings.mobileNumber
+    : smsSettings.ntfyTopic.trim()
+      ? `ntfy:${smsSettings.ntfyTopic.trim()}`
+      : hasFixedServerNumber
+        ? `Fixed (${smsBackendStatus?.fixedNumberMasked ?? "Server default"})`
+        : hasTelegram
+          ? "Telegram Bot"
+          : "Not set";
   const remainingMs = Math.max(0, nextPeriodicSmsAt - currentTimeMs);
+
+  async function enablePhoneNotifications() {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    const perm = await window.Notification.requestPermission();
+    setNotifPerm(perm);
+  }
+
+  function generateFreeTopic() {
+    const suffix = isValidPhoneNumber(draft.mobileNumber)
+      ? normalizePhoneNumber(draft.mobileNumber).slice(-6)
+      : Math.random().toString(36).slice(2, 8);
+    const topic = `flowdefender-${suffix}`;
+    const next = { ...draft, ntfyTopic: topic };
+    setDraft(next);
+    updateSmsSettings(next);
+  }
 
   function saveSmsForm(e: React.FormEvent) {
     e.preventDefault();
@@ -326,6 +360,65 @@ export function SmsAlertsPage() {
               </p>
             )}
 
+            <div className="setting-field">
+              <label htmlFor="sms-ntfy-topic">
+                Free mobile app push topic (ntfy app — 0 cost, no Twilio needed)
+              </label>
+              <div className="sms-phone-row">
+                <input
+                  id="sms-ntfy-topic"
+                  type="text"
+                  placeholder="e.g. flowdefender-4733"
+                  value={draft.ntfyTopic}
+                  onChange={(e) => setDraft({ ...draft, ntfyTopic: e.target.value })}
+                />
+                <Button type="button" variant="outline" onClick={generateFreeTopic}>
+                  Generate topic
+                </Button>
+                <Button type="submit">Save</Button>
+              </div>
+              <small>
+                1. Install the free <strong>ntfy</strong> app on Android/iPhone (no signup or money
+                required). 2. Tap <strong>+</strong> in the app and subscribe to this exact topic
+                name. 3. Every heavy rain, blockage, and 4-hour report will alert your phone
+                instantly!{" "}
+                {draft.ntfyTopic.trim() && (
+                  <a
+                    href={`https://ntfy.sh/${encodeURIComponent(draft.ntfyTopic.trim())}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline text-primary"
+                  >
+                    Open topic in browser
+                  </a>
+                )}
+              </small>
+            </div>
+
+            <div className="sms-rule-list mb-4">
+              <div className="sms-rule-item">
+                <div>
+                  <strong>Install as Mobile App (PWA) &amp; Phone Notifications</strong>
+                  <p>
+                    Open this site in Chrome on Android → tap <strong>⋮ → Install App</strong>.
+                    Notification permission: <strong>{notifPerm}</strong>.
+                  </p>
+                </div>
+                {notifPerm !== "granted" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void enablePhoneNotifications()}
+                  >
+                    Allow alerts
+                  </Button>
+                ) : (
+                  <span className="demo-pill">Enabled</span>
+                )}
+              </div>
+            </div>
+
             <div className="sms-rule-list">
               <div className="sms-rule-item">
                 <div>
@@ -421,7 +514,29 @@ export function SmsAlertsPage() {
                   value={draft.webhookUrl}
                   onChange={(e) => setDraft({ ...draft, webhookUrl: e.target.value })}
                 />
-                <small>Leave blank for simulated GSM mode; add an endpoint to forward JSON.</small>
+                <small>Works with Android SMS Gateway apps or custom endpoints.</small>
+              </div>
+              <div className="setting-field">
+                <label htmlFor="sms-tg-token">Optional Telegram Bot Token (free)</label>
+                <input
+                  id="sms-tg-token"
+                  type="password"
+                  placeholder="123456:ABC-DEF..."
+                  value={draft.telegramBotToken}
+                  onChange={(e) => setDraft({ ...draft, telegramBotToken: e.target.value })}
+                />
+                <small>Create a free bot with @BotFather on Telegram.</small>
+              </div>
+              <div className="setting-field">
+                <label htmlFor="sms-tg-chat">Optional Telegram Chat ID (free)</label>
+                <input
+                  id="sms-tg-chat"
+                  type="text"
+                  placeholder="e.g. 123456789"
+                  value={draft.telegramChatId}
+                  onChange={(e) => setDraft({ ...draft, telegramChatId: e.target.value })}
+                />
+                <small>Your numeric Telegram chat ID from @userinfobot.</small>
               </div>
             </div>
 

@@ -7,6 +7,9 @@ import {
 
 export interface SendSmsRequestBody {
   to?: string | undefined;
+  ntfyTopic?: string | undefined;
+  telegramBotToken?: string | undefined;
+  telegramChatId?: string | undefined;
   message?: string | undefined;
   trigger?: SmsTriggerType | string | undefined;
   deviceId?: string | undefined;
@@ -16,7 +19,8 @@ export interface SendSmsRequestBody {
   hardwareOutput?: Partial<HardwareOutputSnapshot> | undefined;
 }
 
-export type SmsBackendProvider = "twilio" | "fast2sms" | "webhook" | "sim800l-gateway";
+export type SmsBackendProvider =
+  "twilio" | "fast2sms" | "ntfy" | "telegram" | "webhook" | "sim800l-gateway";
 
 export interface SmsBackendStatus {
   ok: true;
@@ -24,11 +28,13 @@ export interface SmsBackendStatus {
   providerLabel: string;
   hasFixedNumber: boolean;
   fixedNumberMasked: string | null;
+  hasNtfyTopic: boolean;
+  hasTelegram: boolean;
 }
 
 export interface SendSmsResponseBody {
   ok: boolean;
-  mode: "live" | "webhook" | "simulated" | "error";
+  mode: "live" | "mobile-push" | "webhook" | "simulated" | "error";
   provider: SmsBackendProvider;
   status: string;
   to?: string;
@@ -54,6 +60,10 @@ function resolveFixedNumber(): string {
   return raw && isValidPhoneNumber(raw) ? normalizePhoneNumber(raw) : "";
 }
 
+function sanitizeNtfyTopic(raw: string): string {
+  return raw.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
 function isSafeHttpUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
@@ -68,18 +78,26 @@ export function getSmsBackendStatus(customWebhookUrl = ""): SmsBackendStatus {
     getEnv("TWILIO_ACCOUNT_SID") && getEnv("TWILIO_AUTH_TOKEN") && getEnv("TWILIO_FROM_NUMBER"),
   );
   const hasFast2Sms = Boolean(getEnv("FAST2SMS_API_KEY"));
+  const hasNtfyTopic = Boolean(sanitizeNtfyTopic(getEnv("NTFY_TOPIC")));
+  const hasTelegram = Boolean(getEnv("TELEGRAM_BOT_TOKEN") && getEnv("TELEGRAM_CHAT_ID"));
   const webhook = customWebhookUrl.trim() || getEnv("SMS_WEBHOOK_URL");
   const hasWebhook = Boolean(webhook && isSafeHttpUrl(webhook));
   const fixedNumber = resolveFixedNumber();
 
   let provider: SmsBackendProvider = "sim800l-gateway";
-  let providerLabel = "Built-in GSM Simulator (Ready)";
+  let providerLabel = "Built-in GSM Simulator + Free Mobile Push Ready";
   if (hasTwilio) {
     provider = "twilio";
     providerLabel = "Twilio SMS API (Live)";
   } else if (hasFast2Sms) {
     provider = "fast2sms";
     providerLabel = "Fast2SMS Gateway (Live)";
+  } else if (hasNtfyTopic) {
+    provider = "ntfy";
+    providerLabel = "Free Mobile Push (ntfy App)";
+  } else if (hasTelegram) {
+    provider = "telegram";
+    providerLabel = "Free Telegram Bot Alerts";
   } else if (hasWebhook) {
     provider = "webhook";
     providerLabel = "Custom SMS Webhook";
@@ -91,6 +109,8 @@ export function getSmsBackendStatus(customWebhookUrl = ""): SmsBackendStatus {
     providerLabel,
     hasFixedNumber: Boolean(fixedNumber),
     fixedNumberMasked: fixedNumber ? maskPhone(fixedNumber) : null,
+    hasNtfyTopic,
+    hasTelegram,
   };
 }
 
@@ -103,6 +123,63 @@ function buildFallbackMessage(body: SendSmsRequestBody): string {
   const rain = typeof hw?.rainfallMmH === "number" ? `${hw.rainfallMmH.toFixed(1)} mm/h` : "N/A";
   const condition = hw?.condition || "STATUS";
   return `[FLOW DEFENDER | ${device}]\nTrigger: ${body.trigger || "MANUAL_TEST"}\nDrain: ${drain} (${drainId})\nStatus: ${condition}\nWater Level: ${level} | Rain: ${rain}`;
+}
+
+async function sendViaNtfy(
+  topic: string,
+  title: string,
+  message: string,
+  trigger: string,
+): Promise<{ ok: true; messageId: string } | { ok: false; error: string }> {
+  const priority =
+    trigger === "FLOOD_WARNING" ? "urgent" : trigger === "BLOCKAGE" ? "high" : "default";
+  const tags =
+    trigger === "FLOOD_WARNING" || trigger === "BLOCKAGE" ? "rotating_light,droplet" : "droplet";
+
+  const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+    method: "POST",
+    headers: {
+      Title: title,
+      Priority: priority,
+      Tags: tags,
+    },
+    body: message,
+    signal: AbortSignal.timeout(8000),
+  });
+
+  if (!res.ok) {
+    return { ok: false, error: `ntfy returned HTTP ${res.status}` };
+  }
+  const data = (await res.json().catch(() => ({}))) as { id?: string };
+  return { ok: true, messageId: data.id || `ntfy-${Date.now()}` };
+}
+
+async function sendViaTelegram(
+  botToken: string,
+  chatId: string,
+  message: string,
+): Promise<{ ok: true; messageId: string } | { ok: false; error: string }> {
+  const res = await fetch(
+    `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: message,
+      }),
+      signal: AbortSignal.timeout(8000),
+    },
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    description?: string;
+    result?: { message_id?: number };
+  };
+  if (!res.ok || data.ok === false) {
+    return { ok: false, error: data.description || `Telegram returned HTTP ${res.status}` };
+  }
+  return { ok: true, messageId: String(data.result?.message_id ?? `tg-${Date.now()}`) };
 }
 
 async function sendViaTwilio(
@@ -189,7 +266,7 @@ async function sendViaWebhook(
   return { ok: true, messageId: `wh-${Date.now()}` };
 }
 
-/** Handles SMS dispatch across Twilio, Fast2SMS, Webhook, or GSM Simulator fallback. */
+/** Handles dispatch across Twilio, Fast2SMS, free ntfy mobile push, Telegram, Webhook, or GSM simulator. */
 export async function processSmsDispatch(
   payload: SendSmsRequestBody,
 ): Promise<{ statusCode: number; body: SendSmsResponseBody }> {
@@ -201,26 +278,128 @@ export async function processSmsDispatch(
       : ""
     : fixedNumber;
 
-  if (!resolvedRecipient) {
+  const ntfyTopic = sanitizeNtfyTopic(payload.ntfyTopic ?? getEnv("NTFY_TOPIC"));
+  const tgToken = (payload.telegramBotToken ?? "").trim() || getEnv("TELEGRAM_BOT_TOKEN");
+  const tgChat = (payload.telegramChatId ?? "").trim() || getEnv("TELEGRAM_CHAT_ID");
+  const hasTelegram = Boolean(tgToken && tgChat);
+
+  if (rawRecipient && !resolvedRecipient && !ntfyTopic && !hasTelegram) {
     return {
       statusCode: 400,
       body: {
         ok: false,
         mode: "error",
         provider: "sim800l-gateway",
-        status: "Invalid or missing mobile number",
-        error: rawRecipient
-          ? "Mobile number must be 10 to 15 digits (optional + country code)."
-          : "No recipient mobile number provided and no fixed server number configured.",
+        status: "Invalid mobile number",
+        error: "Mobile number must be 10 to 15 digits (optional + country code).",
+      },
+    };
+  }
+
+  if (!resolvedRecipient && !ntfyTopic && !hasTelegram) {
+    return {
+      statusCode: 400,
+      body: {
+        ok: false,
+        mode: "error",
+        provider: "sim800l-gateway",
+        status: "Missing recipient",
+        error:
+          "Enter a mobile number, free ntfy mobile topic, or Telegram chat ID to dispatch alerts.",
       },
     };
   }
 
   const message = (payload.message ?? "").trim() || buildFallbackMessage(payload);
   const deliveredAt = new Date().toISOString();
+  const trigger = String(payload.trigger ?? "MANUAL_TEST");
+  const targetLabel = resolvedRecipient || (ntfyTopic ? `ntfy:${ntfyTopic}` : `tg:${tgChat}`);
 
-  // 1. Twilio live SMS
-  if (getEnv("TWILIO_ACCOUNT_SID") && getEnv("TWILIO_AUTH_TOKEN") && getEnv("TWILIO_FROM_NUMBER")) {
+  // 1. Free ntfy Mobile App Push (zero cost, works on Android & iOS)
+  const freeDeliveries: string[] = [];
+  let lastMessageId = "";
+
+  if (ntfyTopic) {
+    try {
+      const title = `Flow Defender: ${payload.drainName || payload.drainId || "Drain"} (${trigger})`;
+      const ntfyRes = await sendViaNtfy(ntfyTopic, title, message, trigger);
+      if (ntfyRes.ok) {
+        freeDeliveries.push(`Sent to Mobile App (ntfy:${ntfyTopic})`);
+        lastMessageId = ntfyRes.messageId;
+      } else if (!resolvedRecipient && !hasTelegram) {
+        return {
+          statusCode: 502,
+          body: {
+            ok: false,
+            mode: "error",
+            provider: "ntfy",
+            status: "Mobile push failed",
+            to: targetLabel,
+            error: ntfyRes.error,
+          },
+        };
+      }
+    } catch (err) {
+      if (!resolvedRecipient && !hasTelegram) {
+        return {
+          statusCode: 502,
+          body: {
+            ok: false,
+            mode: "error",
+            provider: "ntfy",
+            status: "Mobile push network error",
+            to: targetLabel,
+            error: err instanceof Error ? err.message : "Network error reaching ntfy.sh",
+          },
+        };
+      }
+    }
+  }
+
+  // 2. Free Telegram Bot Push
+  if (hasTelegram) {
+    try {
+      const tgRes = await sendViaTelegram(tgToken, tgChat, message);
+      if (tgRes.ok) {
+        freeDeliveries.push("Sent to Telegram");
+        lastMessageId = tgRes.messageId;
+      } else if (!resolvedRecipient && freeDeliveries.length === 0) {
+        return {
+          statusCode: 502,
+          body: {
+            ok: false,
+            mode: "error",
+            provider: "telegram",
+            status: "Telegram failed",
+            to: targetLabel,
+            error: tgRes.error,
+          },
+        };
+      }
+    } catch (err) {
+      if (!resolvedRecipient && freeDeliveries.length === 0) {
+        return {
+          statusCode: 502,
+          body: {
+            ok: false,
+            mode: "error",
+            provider: "telegram",
+            status: "Telegram network error",
+            to: targetLabel,
+            error: err instanceof Error ? err.message : "Network error reaching Telegram API",
+          },
+        };
+      }
+    }
+  }
+
+  // 3. Twilio live carrier SMS (if configured)
+  if (
+    resolvedRecipient &&
+    getEnv("TWILIO_ACCOUNT_SID") &&
+    getEnv("TWILIO_AUTH_TOKEN") &&
+    getEnv("TWILIO_FROM_NUMBER")
+  ) {
     try {
       const result = await sendViaTwilio(resolvedRecipient, message);
       if (!result.ok) {
@@ -242,7 +421,9 @@ export async function processSmsDispatch(
           ok: true,
           mode: "live",
           provider: "twilio",
-          status: "Sent via Twilio",
+          status: freeDeliveries.length
+            ? `Sent via Twilio + ${freeDeliveries.join(" & ")}`
+            : "Sent via Twilio",
           to: resolvedRecipient,
           messageId: result.messageId,
           deliveredAt,
@@ -263,8 +444,8 @@ export async function processSmsDispatch(
     }
   }
 
-  // 2. Fast2SMS live SMS
-  if (getEnv("FAST2SMS_API_KEY")) {
+  // 4. Fast2SMS live carrier SMS (if configured)
+  if (resolvedRecipient && getEnv("FAST2SMS_API_KEY")) {
     try {
       const result = await sendViaFast2Sms(resolvedRecipient, message);
       if (!result.ok) {
@@ -286,7 +467,9 @@ export async function processSmsDispatch(
           ok: true,
           mode: "live",
           provider: "fast2sms",
-          status: "Sent via Fast2SMS",
+          status: freeDeliveries.length
+            ? `Sent via Fast2SMS + ${freeDeliveries.join(" & ")}`
+            : "Sent via Fast2SMS",
           to: resolvedRecipient,
           messageId: result.messageId,
           deliveredAt,
@@ -307,7 +490,7 @@ export async function processSmsDispatch(
     }
   }
 
-  // 3. Custom webhook URL (from client configuration or server env)
+  // 5. Custom webhook URL (e.g. Android SMS Gateway app or custom server)
   const webhookUrl = (payload.webhookUrl ?? "").trim() || getEnv("SMS_WEBHOOK_URL");
   if (webhookUrl) {
     if (!isSafeHttpUrl(webhookUrl)) {
@@ -318,16 +501,16 @@ export async function processSmsDispatch(
           mode: "error",
           provider: "webhook",
           status: "Invalid webhook URL",
-          to: resolvedRecipient,
+          to: targetLabel,
           error: "Webhook URL must start with http:// or https://.",
         },
       };
     }
     try {
       const result = await sendViaWebhook(webhookUrl, {
-        to: resolvedRecipient,
+        to: resolvedRecipient || targetLabel,
         message,
-        trigger: payload.trigger ?? "MANUAL_TEST",
+        trigger,
         deviceId: payload.deviceId ?? "FLOW-ESP32-01",
         drainId: payload.drainId ?? "DR-001",
         drainName: payload.drainName ?? "Monitored Drain",
@@ -342,7 +525,7 @@ export async function processSmsDispatch(
             mode: "error",
             provider: "webhook",
             status: "Webhook delivery failed",
-            to: resolvedRecipient,
+            to: targetLabel,
             error: result.error,
           },
         };
@@ -353,8 +536,10 @@ export async function processSmsDispatch(
           ok: true,
           mode: "webhook",
           provider: "webhook",
-          status: "Sent via Webhook",
-          to: resolvedRecipient,
+          status: freeDeliveries.length
+            ? `Sent via Webhook + ${freeDeliveries.join(" & ")}`
+            : "Sent via Webhook",
+          to: targetLabel,
           messageId: result.messageId,
           deliveredAt,
         },
@@ -367,14 +552,30 @@ export async function processSmsDispatch(
           mode: "error",
           provider: "webhook",
           status: "Webhook request error",
-          to: resolvedRecipient,
+          to: targetLabel,
           error: error instanceof Error ? error.message : "Network error reaching SMS webhook",
         },
       };
     }
   }
 
-  // 4. Built-in GSM simulator fallback (works with zero external credentials)
+  // 6. If free mobile push (ntfy / Telegram) succeeded
+  if (freeDeliveries.length > 0) {
+    return {
+      statusCode: 200,
+      body: {
+        ok: true,
+        mode: "mobile-push",
+        provider: ntfyTopic ? "ntfy" : "telegram",
+        status: freeDeliveries.join(" + "),
+        to: targetLabel,
+        messageId: lastMessageId,
+        deliveredAt,
+      },
+    };
+  }
+
+  // 7. Built-in GSM simulator fallback (works with zero external credentials)
   return {
     statusCode: 200,
     body: {
@@ -382,10 +583,10 @@ export async function processSmsDispatch(
       mode: "simulated",
       provider: "sim800l-gateway",
       status: "Dispatched (Backend GSM Simulator)",
-      to: resolvedRecipient,
+      to: targetLabel,
       messageId: `gsm-${Date.now()}`,
       deliveredAt,
-      note: "Backend verified payload cleanly. Set TWILIO_* or FAST2SMS_API_KEY or SMS_WEBHOOK_URL env vars on Vercel for live carrier SMS.",
+      note: "Add a free ntfy Mobile Topic or Telegram chat in SMS Alerts to get real alerts on your phone with zero cost.",
     },
   };
 }

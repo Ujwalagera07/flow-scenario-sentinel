@@ -297,6 +297,10 @@ export type SmsTriggerType =
 
 export interface SmsSettings {
   mobileNumber: string;
+  ntfyTopic: string;
+  telegramBotToken: string;
+  telegramChatId: string;
+  browserNotify: boolean;
   enabled: boolean;
   notifyAfterHeavyRain: boolean;
   heavyRainThreshold: number;
@@ -317,6 +321,10 @@ const envDefaultMobile =
 
 export const defaultSmsSettings: SmsSettings = {
   mobileNumber: envDefaultMobile,
+  ntfyTopic: "",
+  telegramBotToken: "",
+  telegramChatId: "",
+  browserNotify: true,
   enabled: true,
   notifyAfterHeavyRain: true,
   heavyRainThreshold: 20,

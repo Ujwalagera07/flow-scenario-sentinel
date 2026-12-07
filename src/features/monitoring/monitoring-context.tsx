@@ -267,8 +267,19 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
 
     const hasGivenNumber = isValidPhoneNumber(activeSms.mobileNumber);
     const hasFixedNumber = Boolean(backend?.hasFixedNumber);
+    const cleanNtfyTopic = activeSms.ntfyTopic.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+    const hasTelegram = Boolean(
+      activeSms.telegramBotToken.trim() && activeSms.telegramChatId.trim(),
+    );
+    const hasAnyTarget =
+      hasGivenNumber ||
+      hasFixedNumber ||
+      Boolean(cleanNtfyTopic) ||
+      Boolean(backend?.hasNtfyTopic) ||
+      hasTelegram ||
+      Boolean(backend?.hasTelegram);
 
-    if (!hasGivenNumber && !hasFixedNumber) {
+    if (!hasAnyTarget) {
       const skippedEntry: SmsMessageLog = {
         id: logId,
         recipient: activeSms.mobileNumber.trim() || "Not configured",
@@ -279,12 +290,13 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
         body,
         hardwareOutput: snapshot,
         timestamp,
-        deliveryStatus: "Skipped (No mobile number)",
+        deliveryStatus: "Skipped (No mobile number or topic)",
       };
       setSmsLogs((prev) => [skippedEntry, ...prev].slice(0, 100));
       if (showToast) {
-        toast.info(`${triggerToastLabels[trigger]} SMS ready (add mobile number)`, {
-          description: "Enter your mobile number in SMS Alerts to receive hardware messages.",
+        toast.info(`${triggerToastLabels[trigger]} alert ready (add number or free ntfy topic)`, {
+          description:
+            "Enter a mobile number or a free ntfy Mobile Topic in SMS Alerts to receive alerts.",
         });
       }
       return;
@@ -292,8 +304,29 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
 
     const recipient = hasGivenNumber
       ? normalizePhoneNumber(activeSms.mobileNumber)
-      : `Fixed (${backend?.fixedNumberMasked ?? "Server default"})`;
+      : cleanNtfyTopic
+        ? `ntfy:${cleanNtfyTopic}`
+        : hasFixedNumber
+          ? `Fixed (${backend?.fixedNumberMasked ?? "Server default"})`
+          : hasTelegram
+            ? `Telegram (${activeSms.telegramChatId.trim()})`
+            : "Mobile Alert";
     const webhookUrl = activeSms.webhookUrl.trim();
+
+    if (
+      activeSms.browserNotify &&
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      window.Notification.permission === "granted"
+    ) {
+      try {
+        new window.Notification(`Flow Defender · ${triggerToastLabels[trigger]}`, {
+          body: `${drain.name}: ${snapshot.condition} · ${snapshot.waterLevelCm.toFixed(1)} cm`,
+        });
+      } catch {
+        // Ignore browser notification errors
+      }
+    }
 
     const entry: SmsMessageLog = {
       id: logId,
@@ -315,6 +348,9 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         to: hasGivenNumber ? recipient : undefined,
+        ntfyTopic: cleanNtfyTopic || undefined,
+        telegramBotToken: activeSms.telegramBotToken.trim() || undefined,
+        telegramChatId: activeSms.telegramChatId.trim() || undefined,
         message: body,
         trigger,
         deviceId: snapshot.deviceId,
@@ -391,6 +427,9 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
     const normalized: SmsSettings = {
       ...next,
       mobileNumber: normalizePhoneNumber(next.mobileNumber),
+      ntfyTopic: next.ntfyTopic.trim().replace(/[^a-zA-Z0-9_-]/g, ""),
+      telegramBotToken: next.telegramBotToken.trim(),
+      telegramChatId: next.telegramChatId.trim(),
       webhookUrl: next.webhookUrl.trim(),
     };
     setSmsSettings(normalized);
@@ -401,11 +440,13 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
       // Ignore storage errors in restricted environments
     }
     toast.success(
-      normalized.mobileNumber
-        ? `SMS alerts updated for ${normalized.mobileNumber}`
-        : smsBackendRef.current?.hasFixedNumber
-          ? `SMS alerts updated (using fixed number ${smsBackendRef.current.fixedNumberMasked})`
-          : "SMS settings updated",
+      normalized.ntfyTopic
+        ? `Mobile alerts active (ntfy:${normalized.ntfyTopic})`
+        : normalized.mobileNumber
+          ? `SMS alerts updated for ${normalized.mobileNumber}`
+          : smsBackendRef.current?.hasFixedNumber
+            ? `SMS alerts updated (using fixed number ${smsBackendRef.current.fixedNumberMasked})`
+            : "Alert settings updated",
     );
   }
 
