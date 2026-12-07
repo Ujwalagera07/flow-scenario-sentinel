@@ -589,3 +589,316 @@ export function formatHardwareSmsBody(
   lines.push(`Time: ${utcTime}`);
   return lines.join("\n");
 }
+
+export const INO_CONSTANTS = {
+  SENSOR_HEIGHT_CM: 10.0,
+  MIN_SENSE_CM: 3.5,
+  ALERT_CM: 3.0,
+  FLOOD_CM: 6.0,
+  RATE_RAPID: 1.5,
+  RATE_FALLING: -0.3,
+  RAIN_LIGHT: 10,
+  RAIN_HEAVY: 40,
+  PERSIST_SECONDS: 60,
+  FROZEN_SECONDS: 300,
+  PINS: {
+    TRIG: 5,
+    ECHO: 18,
+    RAIN: 34,
+    FLOAT: 27,
+    BUZZER: 25,
+    LED_G: 26,
+    LED_Y: 33,
+    LED_R: 32,
+  },
+} as const;
+
+export interface Esp32InoInput {
+  location: string;
+  sensorHeightCm: number;
+  distCm: number;
+  rateCmMin: number;
+  rainPct: number;
+  floatWet: boolean;
+  highSeconds: number;
+  frozenSeconds: number;
+  badReadings: number;
+  prevFloodLatched: boolean;
+}
+
+export interface Esp32InoRuleCheck {
+  label: string;
+  expression: string;
+  matched: boolean;
+}
+
+export interface Esp32InoEvaluation {
+  state: Condition;
+  depthCm: number;
+  floodLevelCm: number;
+  floodLatched: boolean;
+  sensorOk: boolean;
+  raining: boolean;
+  heavyRain: boolean;
+  message: string;
+  pins: {
+    ledGreenOn: boolean;
+    ledYellowMode: "OFF" | "BLINK_500MS";
+    ledRedMode: "OFF" | "BLINK_500MS" | "FAST_BLINK_150MS";
+    buzzerMode: "OFF" | "SLOW_BEEP_1000MS" | "FAST_BEEP_150MS";
+  };
+  rules: Esp32InoRuleCheck[];
+  serialLine: string;
+  apiPayload: Esp32HardwarePayload;
+}
+
+/** Exact replica of the ESP32 .ino classify(), message(), and updateOutputs() logic. */
+export function evaluateEsp32Ino(input: Esp32InoInput): Esp32InoEvaluation {
+  const sensorHeight = Number.isFinite(input.sensorHeightCm)
+    ? Math.max(6, input.sensorHeightCm)
+    : 10;
+  const floodLevelCm = +Math.min(
+    INO_CONSTANTS.FLOOD_CM,
+    sensorHeight - INO_CONSTANTS.MIN_SENSE_CM,
+  ).toFixed(2);
+  const depthCm = +(sensorHeight - input.distCm).toFixed(1);
+
+  const sensorOk = input.badReadings < 5 && input.distCm > 2.0 && input.distCm < 400.0;
+  const frozenFault = input.frozenSeconds > INO_CONSTANTS.FROZEN_SECONDS;
+  const boundsFault = depthCm < -1 || depthCm > sensorHeight + 2;
+
+  let floodLatched = input.prevFloodLatched;
+  if (depthCm >= floodLevelCm || input.floatWet) {
+    floodLatched = true;
+  } else if (depthCm < floodLevelCm - 0.7) {
+    floodLatched = false;
+  }
+
+  const raining = input.rainPct >= INO_CONSTANTS.RAIN_LIGHT;
+  const heavyRain = input.rainPct >= INO_CONSTANTS.RAIN_HEAVY;
+  const rapidBlockage = input.rateCmMin >= INO_CONSTANTS.RATE_RAPID && !heavyRain;
+  const persistentBlockage =
+    depthCm >= INO_CONSTANTS.ALERT_CM &&
+    input.highSeconds >= INO_CONSTANTS.PERSIST_SECONDS &&
+    input.rateCmMin > INO_CONSTANTS.RATE_FALLING &&
+    !heavyRain;
+
+  let state: Condition = "NORMAL";
+  if (!sensorOk || frozenFault || boundsFault) {
+    state = "SENSOR FAULT";
+  } else if (floodLatched) {
+    state = "FLOOD WARNING";
+  } else if (rapidBlockage || persistentBlockage) {
+    state = "POSSIBLE BLOCKAGE";
+  } else if (raining) {
+    state = "RAIN ACTIVE";
+  }
+
+  const loc = input.location.trim() || "Location 2";
+  const message =
+    state === "POSSIBLE BLOCKAGE"
+      ? `Possible drain blockage: water level rising rapidly at ${loc}. Inspect the drain inlet.`
+      : state === "FLOOD WARNING"
+        ? `Flood warning at ${loc}: water level dangerous.`
+        : state === "SENSOR FAULT"
+          ? `Sensor fault at ${loc}. Check the device.`
+          : state === "RAIN ACTIVE"
+            ? "Rain detected. Drain level being monitored."
+            : "Normal.";
+
+  const ledGreenOn = state === "NORMAL";
+  const ledYellowMode =
+    state === "RAIN ACTIVE" || state === "POSSIBLE BLOCKAGE" ? "BLINK_500MS" : "OFF";
+  const ledRedMode =
+    state === "FLOOD WARNING"
+      ? "FAST_BLINK_150MS"
+      : state === "SENSOR FAULT"
+        ? "BLINK_500MS"
+        : "OFF";
+  const buzzerMode =
+    state === "FLOOD WARNING"
+      ? "FAST_BEEP_150MS"
+      : state === "POSSIBLE BLOCKAGE"
+        ? "SLOW_BEEP_1000MS"
+        : "OFF";
+
+  const rules: Esp32InoRuleCheck[] = [
+    {
+      label: "1. Sensor fault check",
+      expression: `!sensorOk (${!sensorOk}) || frozen > 300s (${frozenFault}) || out-of-bounds (${boundsFault})`,
+      matched: !sensorOk || frozenFault || boundsFault,
+    },
+    {
+      label: "2. Flood warning latch",
+      expression: `depth (${depthCm} cm) >= ${floodLevelCm} cm || floatWet (${input.floatWet}) [hysteresis < ${(floodLevelCm - 0.7).toFixed(1)} cm]`,
+      matched: !(!sensorOk || frozenFault || boundsFault) && floodLatched,
+    },
+    {
+      label: "3a. Rapid rise blockage",
+      expression: `rate (${input.rateCmMin.toFixed(2)}) >= 1.5 cm/min && rain (${input.rainPct}%) < 40%`,
+      matched: state === "POSSIBLE BLOCKAGE" && rapidBlockage,
+    },
+    {
+      label: "3b. Persistent high blockage",
+      expression: `depth (${depthCm} cm) >= 3.0 && persist (${input.highSeconds}s) >= 60s && rate > -0.3 && !heavy`,
+      matched: state === "POSSIBLE BLOCKAGE" && persistentBlockage,
+    },
+    {
+      label: "4. Rain active check",
+      expression: `rainPct (${input.rainPct}%) >= RAIN_LIGHT (10%)`,
+      matched: state === "RAIN ACTIVE",
+    },
+  ];
+
+  const serialLine = `dist=${input.distCm.toFixed(1)} depth=${depthCm.toFixed(1)} R=${input.rateCmMin.toFixed(2)} rain=${input.rainPct}% float=${input.floatWet ? 1 : 0} -> ${state}`;
+
+  return {
+    state,
+    depthCm,
+    floodLevelCm,
+    floodLatched,
+    sensorOk,
+    raining,
+    heavyRain,
+    message,
+    pins: {
+      ledGreenOn,
+      ledYellowMode,
+      ledRedMode,
+      buzzerMode,
+    },
+    rules,
+    serialLine,
+    apiPayload: {
+      location: loc,
+      state,
+      depth_cm: depthCm,
+      rate_cm_min: +input.rateCmMin.toFixed(2),
+      rain_pct: Math.max(0, Math.min(100, Math.round(input.rainPct))),
+      float: input.floatWet,
+      message,
+      timestamp: Date.now(),
+      sensor_height_cm: sensorHeight,
+    },
+  };
+}
+
+export const esp32InoPresets: Array<{
+  id: string;
+  name: string;
+  description: string;
+  input: Omit<Esp32InoInput, "location" | "sensorHeightCm" | "prevFloodLatched">;
+}> = [
+  {
+    id: "ino-normal",
+    name: "Normal empty pipe",
+    description: "dist 8.8 cm -> depth 1.2 cm, Green LED ON",
+    input: {
+      distCm: 8.8,
+      rateCmMin: 0.0,
+      rainPct: 0,
+      floatWet: false,
+      highSeconds: 0,
+      frozenSeconds: 0,
+      badReadings: 0,
+    },
+  },
+  {
+    id: "ino-rain-light",
+    name: "Light rainfall (22%)",
+    description: "Yellow LED blinks 500ms, Green/Red OFF",
+    input: {
+      distCm: 7.4,
+      rateCmMin: 0.4,
+      rainPct: 22,
+      floatWet: false,
+      highSeconds: 10,
+      frozenSeconds: 0,
+      badReadings: 0,
+    },
+  },
+  {
+    id: "ino-rain-heavy",
+    name: "Heavy rainfall (55%)",
+    description: "RAIN_HEAVY >= 40%, triggers Heavy Rain SMS",
+    input: {
+      distCm: 6.4,
+      rateCmMin: 0.9,
+      rainPct: 55,
+      floatWet: false,
+      highSeconds: 20,
+      frozenSeconds: 0,
+      badReadings: 0,
+    },
+  },
+  {
+    id: "ino-blockage-rapid",
+    name: "Rapid rise blockage",
+    description: "R=1.85 cm/min, rain 12% -> Yellow blink + Slow beep + SMS",
+    input: {
+      distCm: 5.5,
+      rateCmMin: 1.85,
+      rainPct: 12,
+      floatWet: false,
+      highSeconds: 15,
+      frozenSeconds: 0,
+      badReadings: 0,
+    },
+  },
+  {
+    id: "ino-blockage-persist",
+    name: "Persistent high blockage",
+    description: "depth 4.2 cm >= 3.0 cm for 75s without falling",
+    input: {
+      distCm: 5.8,
+      rateCmMin: 0.1,
+      rainPct: 0,
+      floatWet: false,
+      highSeconds: 75,
+      frozenSeconds: 0,
+      badReadings: 0,
+    },
+  },
+  {
+    id: "ino-flood",
+    name: "Flood warning (Float WET)",
+    description: "depth 6.4 cm >= 6.0 cm -> Red fast blink + Fast beep",
+    input: {
+      distCm: 3.6,
+      rateCmMin: 2.1,
+      rainPct: 68,
+      floatWet: true,
+      highSeconds: 45,
+      frozenSeconds: 0,
+      badReadings: 0,
+    },
+  },
+  {
+    id: "ino-fault-frozen",
+    name: "Frozen sensor fault",
+    description: "Reading unchanged > 300s -> Red blink 500ms",
+    input: {
+      distCm: 8.0,
+      rateCmMin: 0.0,
+      rainPct: 0,
+      floatWet: false,
+      highSeconds: 0,
+      frozenSeconds: 320,
+      badReadings: 0,
+    },
+  },
+  {
+    id: "ino-fault-ultrasonic",
+    name: "Ultrasonic bad readings",
+    description: "badReadings >= 5 or dist out of range -> Red blink",
+    input: {
+      distCm: 0.0,
+      rateCmMin: 0.0,
+      rainPct: 0,
+      floatWet: false,
+      highSeconds: 0,
+      frozenSeconds: 0,
+      badReadings: 5,
+    },
+  },
+];

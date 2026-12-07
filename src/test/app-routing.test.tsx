@@ -22,4 +22,12 @@ describe("App routing", () => {
 
     expect(matches.at(-1)?.routeId).toBe("/sms-alerts");
   });
+
+  it("matches /esp32-simulator route", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    const matches = router.matchRoutes("/esp32-simulator");
+
+    expect(matches.at(-1)?.routeId).toBe("/esp32-simulator");
+  });
 });

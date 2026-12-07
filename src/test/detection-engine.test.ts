@@ -5,6 +5,7 @@ import {
   createDrains,
   demoSettings,
   esp32ToSensorReading,
+  evaluateEsp32Ino,
   formatHardwareSmsBody,
   isValidPhoneNumber,
   normalizeEsp32Payload,
@@ -153,5 +154,58 @@ describe("Hardware SMS engine helpers", () => {
     expect(snap.buzzerPattern).toBe("Slow Beep");
     expect(snap.rainPct).toBe(12);
     expect(snap.floatWet).toBe(false);
+  });
+
+  it("evaluates .ino sketch LEDs, buzzer, hysteresis, and persistence accurately", () => {
+    const normal = evaluateEsp32Ino({
+      location: "Location 2",
+      sensorHeightCm: 10,
+      distCm: 8.8,
+      rateCmMin: 0,
+      rainPct: 0,
+      floatWet: false,
+      highSeconds: 0,
+      frozenSeconds: 0,
+      badReadings: 0,
+      prevFloodLatched: false,
+    });
+    expect(normal.state).toBe("NORMAL");
+    expect(normal.pins.ledGreenOn).toBe(true);
+    expect(normal.pins.ledYellowMode).toBe("OFF");
+    expect(normal.pins.ledRedMode).toBe("OFF");
+    expect(normal.pins.buzzerMode).toBe("OFF");
+
+    const persistentBlockage = evaluateEsp32Ino({
+      location: "Location 2",
+      sensorHeightCm: 10,
+      distCm: 5.8,
+      rateCmMin: 0.1,
+      rainPct: 0,
+      floatWet: false,
+      highSeconds: 70,
+      frozenSeconds: 0,
+      badReadings: 0,
+      prevFloodLatched: false,
+    });
+    expect(persistentBlockage.state).toBe("POSSIBLE BLOCKAGE");
+    expect(persistentBlockage.pins.ledGreenOn).toBe(false);
+    expect(persistentBlockage.pins.ledYellowMode).toBe("BLINK_500MS");
+    expect(persistentBlockage.pins.buzzerMode).toBe("SLOW_BEEP_1000MS");
+
+    const flood = evaluateEsp32Ino({
+      location: "Location 2",
+      sensorHeightCm: 10,
+      distCm: 3.6,
+      rateCmMin: 2.0,
+      rainPct: 60,
+      floatWet: true,
+      highSeconds: 30,
+      frozenSeconds: 0,
+      badReadings: 0,
+      prevFloodLatched: false,
+    });
+    expect(flood.state).toBe("FLOOD WARNING");
+    expect(flood.pins.ledRedMode).toBe("FAST_BLINK_150MS");
+    expect(flood.pins.buzzerMode).toBe("FAST_BEEP_150MS");
   });
 });

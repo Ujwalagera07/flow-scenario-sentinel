@@ -30,6 +30,7 @@ export const navigation = [
   { to: "/sms-alerts", label: "SMS Alerts", icon: MessageSquareText },
   { to: "/analytics", label: "Analytics & Reports", icon: ChartNoAxesCombined },
   { to: "/device-health", label: "Device Health", icon: Cpu },
+  { to: "/esp32-simulator", label: "ESP32 Simulation", icon: Cpu },
   { to: "/simulator", label: "Prototype Simulator", icon: FlaskConical },
   { to: "/detection-engine", label: "Detection Engine", icon: Gauge },
   { to: "/settings", label: "Settings", icon: Settings },

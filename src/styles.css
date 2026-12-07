@@ -2119,6 +2119,227 @@ td strong {
   align-items: center;
   gap: 5px;
 }
+.esp32-board-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr);
+  gap: 22px;
+  align-items: start;
+}
+.esp32-led-rack {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.esp32-led-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 13px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+}
+.esp32-led-card strong {
+  display: block;
+  font-size: 12px;
+}
+.esp32-led-card small {
+  display: block;
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+.esp32-pin-state {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+.esp32-led-bulb {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  flex: none;
+  border: 2px solid var(--border);
+  background: oklch(0.82 0.01 240);
+  opacity: 0.45;
+}
+.esp32-led-bulb.green {
+  background: #2e7d32;
+}
+.esp32-led-bulb.yellow {
+  background: #f59e0b;
+}
+.esp32-led-bulb.red {
+  background: #dc2626;
+}
+.led-green-on {
+  background: var(--success-soft);
+  border-color: var(--success);
+}
+.led-green-on .esp32-led-bulb.green {
+  opacity: 1;
+  box-shadow: 0 0 12px #2e7d32;
+}
+.led-yellow-blink {
+  background: var(--warning-soft);
+  border-color: var(--warning);
+}
+.led-yellow-blink .esp32-led-bulb.yellow {
+  animation: esp32-blink 1s steps(2, start) infinite;
+  box-shadow: 0 0 12px #f59e0b;
+}
+.led-red-blink,
+.led-red-fast {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+.led-red-blink .esp32-led-bulb.red {
+  animation: esp32-blink 1s steps(2, start) infinite;
+  box-shadow: 0 0 12px #dc2626;
+}
+.led-red-fast .esp32-led-bulb.red {
+  animation: esp32-blink 0.3s steps(2, start) infinite;
+  box-shadow: 0 0 14px #dc2626;
+}
+.esp32-buzzer-icon {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  flex: none;
+}
+.buzzer-slow,
+.buzzer-fast {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+.buzzer-slow .esp32-buzzer-icon {
+  color: var(--warning);
+  animation: esp32-blink 1s steps(2, start) infinite;
+}
+.buzzer-fast .esp32-buzzer-icon {
+  color: var(--danger);
+  animation: esp32-blink 0.3s steps(2, start) infinite;
+}
+@keyframes esp32-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.2;
+  }
+}
+.esp32-pipe-wrap {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+}
+.esp32-pipe {
+  position: relative;
+  height: 220px;
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  overflow: hidden;
+}
+.esp32-sensor-cap {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 4px;
+  font-size: 9px;
+  font-weight: 600;
+  background: var(--sidebar);
+  color: var(--primary-foreground);
+}
+.esp32-water-fill {
+  position: absolute;
+  inset: auto 0 0 0;
+  background: oklch(0.65 0.14 220 / 0.45);
+  border-top: 2px solid var(--primary);
+  transition: height 0.25s ease;
+}
+.esp32-threshold {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed var(--warning);
+  z-index: 2;
+}
+.esp32-threshold.flood {
+  border-top-color: var(--danger);
+}
+.esp32-threshold span {
+  display: inline-block;
+  font-size: 8px;
+  font-weight: 700;
+  padding: 1px 4px;
+  background: var(--card);
+}
+.esp32-float-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  font-weight: 600;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+.esp32-float-badge.is-wet {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.esp32-web-preview {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 18px;
+  background: var(--card);
+}
+.esp32-web-preview h3 {
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+.esp32-web-banner {
+  color: #fff;
+  padding: 14px 16px;
+  border-radius: 7px;
+  font-size: 19px;
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+.esp32-web-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  font-size: 12px;
+}
+@media (max-width: 960px) {
+  .esp32-board-grid,
+  .esp32-led-rack,
+  .esp32-pipe-wrap {
+    grid-template-columns: 1fr;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     scroll-behavior: auto !important;

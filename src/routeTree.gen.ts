@@ -15,6 +15,7 @@ import { Route as AnalyticsRouteImport } from './routes/analytics'
 import { Route as DetectionEngineRouteImport } from './routes/detection-engine'
 import { Route as DeviceHealthRouteImport } from './routes/device-health'
 import { Route as DrainLocationsRouteImport } from './routes/drain-locations'
+import { Route as Esp32SimulatorRouteImport } from './routes/esp32-simulator'
 import { Route as LiveMonitoringRouteImport } from './routes/live-monitoring'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SimulatorRouteImport } from './routes/simulator'
@@ -50,6 +51,11 @@ const DeviceHealthRoute = DeviceHealthRouteImport.update({
 const DrainLocationsRoute = DrainLocationsRouteImport.update({
   id: '/drain-locations',
   path: '/drain-locations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const Esp32SimulatorRoute = Esp32SimulatorRouteImport.update({
+  id: '/esp32-simulator',
+  path: '/esp32-simulator',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LiveMonitoringRoute = LiveMonitoringRouteImport.update({
@@ -90,6 +96,7 @@ export interface FileRoutesByFullPath {
   '/detection-engine': typeof DetectionEngineRoute
   '/device-health': typeof DeviceHealthRoute
   '/drain-locations': typeof DrainLocationsRoute
+  '/esp32-simulator': typeof Esp32SimulatorRoute
   '/live-monitoring': typeof LiveMonitoringRoute
   '/settings': typeof SettingsRoute
   '/simulator': typeof SimulatorRoute
@@ -104,6 +111,7 @@ export interface FileRoutesByTo {
   '/detection-engine': typeof DetectionEngineRoute
   '/device-health': typeof DeviceHealthRoute
   '/drain-locations': typeof DrainLocationsRoute
+  '/esp32-simulator': typeof Esp32SimulatorRoute
   '/live-monitoring': typeof LiveMonitoringRoute
   '/settings': typeof SettingsRoute
   '/simulator': typeof SimulatorRoute
@@ -119,6 +127,7 @@ export interface FileRoutesById {
   '/detection-engine': typeof DetectionEngineRoute
   '/device-health': typeof DeviceHealthRoute
   '/drain-locations': typeof DrainLocationsRoute
+  '/esp32-simulator': typeof Esp32SimulatorRoute
   '/live-monitoring': typeof LiveMonitoringRoute
   '/settings': typeof SettingsRoute
   '/simulator': typeof SimulatorRoute
@@ -135,6 +144,7 @@ export interface FileRouteTypes {
     | '/detection-engine'
     | '/device-health'
     | '/drain-locations'
+    | '/esp32-simulator'
     | '/live-monitoring'
     | '/settings'
     | '/simulator'
@@ -149,6 +159,7 @@ export interface FileRouteTypes {
     | '/detection-engine'
     | '/device-health'
     | '/drain-locations'
+    | '/esp32-simulator'
     | '/live-monitoring'
     | '/settings'
     | '/simulator'
@@ -163,6 +174,7 @@ export interface FileRouteTypes {
     | '/detection-engine'
     | '/device-health'
     | '/drain-locations'
+    | '/esp32-simulator'
     | '/live-monitoring'
     | '/settings'
     | '/simulator'
@@ -178,6 +190,7 @@ export interface RootRouteChildren {
   DetectionEngineRoute: typeof DetectionEngineRoute
   DeviceHealthRoute: typeof DeviceHealthRoute
   DrainLocationsRoute: typeof DrainLocationsRoute
+  Esp32SimulatorRoute: typeof Esp32SimulatorRoute
   LiveMonitoringRoute: typeof LiveMonitoringRoute
   SettingsRoute: typeof SettingsRoute
   SimulatorRoute: typeof SimulatorRoute
@@ -228,6 +241,13 @@ declare module '@tanstack/react-router' {
       path: '/drain-locations'
       fullPath: '/drain-locations'
       preLoaderRoute: typeof DrainLocationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/esp32-simulator': {
+      id: '/esp32-simulator'
+      path: '/esp32-simulator'
+      fullPath: '/esp32-simulator'
+      preLoaderRoute: typeof Esp32SimulatorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/live-monitoring': {
@@ -282,6 +302,7 @@ const rootRouteChildren: RootRouteChildren = {
   DetectionEngineRoute: DetectionEngineRoute,
   DeviceHealthRoute: DeviceHealthRoute,
   DrainLocationsRoute: DrainLocationsRoute,
+  Esp32SimulatorRoute: Esp32SimulatorRoute,
   LiveMonitoringRoute: LiveMonitoringRoute,
   SettingsRoute: SettingsRoute,
   SimulatorRoute: SimulatorRoute,
