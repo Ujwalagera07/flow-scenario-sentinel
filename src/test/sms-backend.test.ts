@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEVICE_OFFLINE_MS,
   getDeviceStatus,
@@ -26,9 +26,12 @@ envKeys.forEach((k) => {
 
 beforeEach(() => {
   resetHardwareStoreForTests();
+  delete (globalThis as Record<string, unknown>)["__flowDefenderAlertTarget_v1"];
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
+  delete (globalThis as Record<string, unknown>)["__flowDefenderAlertTarget_v1"];
   try {
     const fs = await import("node:fs/promises");
     await fs.rm(`${process.cwd()}/data/esp32-readings.json`, { force: true });
@@ -236,5 +239,46 @@ describe("SMS backend dispatcher", () => {
 
     expect(secondNormal.statusCode).toBe(201);
     expect(secondNormal.body.smsTriggered).toBeNull();
+  });
+
+  it("saves alert targets for bridge-initiated alerts and marks offline immediately on disconnect signal", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ id: "ntfy-test-1" }), { status: 200 }));
+
+    const savedRes = await processSmsDispatch({
+      saveConfigOnly: true,
+      ntfyTopic: "flowdefender-test-bridge",
+      to: "+919876543210",
+    });
+    expect(savedRes.statusCode).toBe(200);
+    expect(savedRes.body.ok).toBe(true);
+
+    const connectRes = await ingestEsp32HardwareReading({
+      deviceId: "FLOW-ESP32-03",
+      location: "Location 2",
+      state: "NORMAL",
+      depth_cm: 2.0,
+      rate_cm_min: 0.0,
+      rain_pct: 0,
+      float: false,
+      message: "Normal.",
+    });
+
+    expect(connectRes.statusCode).toBe(201);
+    expect(connectRes.body.deviceStatus?.online).toBe(true);
+    expect(connectRes.body.smsTriggered).toBe("DEVICE_ONLINE");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    const disconnectRes = await ingestEsp32HardwareReading({
+      deviceId: "FLOW-ESP32-03",
+      online: false,
+    });
+
+    expect(disconnectRes.statusCode).toBe(200);
+    expect(disconnectRes.body.offline).toBe(true);
+    expect(disconnectRes.body.deviceStatus?.online).toBe(false);
+    expect(disconnectRes.body.smsTriggered).toBe("DEVICE_OFFLINE");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });

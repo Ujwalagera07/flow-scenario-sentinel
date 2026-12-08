@@ -10,7 +10,7 @@ import {
   type Esp32HardwarePayload,
   type SmsTriggerType,
 } from "@/features/monitoring/engine";
-import { processSmsDispatch, type SendSmsResponseBody } from "./sms-server";
+import { getSavedAlertTarget, processSmsDispatch, type SendSmsResponseBody } from "./sms-server";
 
 export const DEVICE_OFFLINE_MS = 15000;
 const MAX_STORED_READINGS = 200;
@@ -152,12 +152,131 @@ export async function ingestEsp32HardwareReading(
     reading?: StoredEsp32Reading;
     payload?: StoredEsp32Reading;
     deviceStatus?: ReturnType<typeof buildDeviceStatusSnapshot>;
+    offline?: boolean;
     smsTriggered?: SmsTriggerType | null;
     smsResult?: SendSmsResponseBody | null;
   };
 }> {
   const store = getStore();
   await ensureHydrated(store);
+
+  if (
+    rawBody &&
+    typeof rawBody === "object" &&
+    (rawBody as Record<string, unknown>)["online"] === false
+  ) {
+    const obj = rawBody as Record<string, unknown>;
+    const rawDeviceId = obj["deviceId"];
+    const deviceId =
+      typeof rawDeviceId === "string" && rawDeviceId.trim()
+        ? rawDeviceId.trim()
+        : options?.deviceId?.trim() || "FLOW-ESP32-01";
+    const now = Date.now();
+    const prevDevice = store.devices[deviceId];
+    const wasOnline = Boolean(prevDevice && now - prevDevice.lastSeen <= DEVICE_OFFLINE_MS);
+
+    store.devices[deviceId] = {
+      deviceId,
+      location: prevDevice?.location ?? store.latest?.location ?? "Location 2",
+      lastSeen: 0,
+      lastState: prevDevice?.lastState ?? store.latest?.state ?? "NORMAL",
+      totalReadings: prevDevice?.totalReadings ?? 0,
+    };
+
+    if (store.latest && store.latest.deviceId === deviceId) {
+      store.latest = {
+        ...store.latest,
+        receivedAt: 0,
+      };
+    }
+
+    await persistStore(store);
+
+    const savedTarget = getSavedAlertTarget();
+    const resolvedTo = options?.to ?? savedTarget.to;
+    const resolvedNtfy = options?.ntfyTopic ?? savedTarget.ntfyTopic;
+    const resolvedTelegramToken = savedTarget.telegramBotToken;
+    const resolvedTelegramChatId = savedTarget.telegramChatId;
+    const resolvedWebhook = options?.webhookUrl ?? savedTarget.webhookUrl;
+
+    const hasServerTarget = Boolean(
+      resolvedTo ||
+      resolvedNtfy ||
+      resolvedWebhook ||
+      (resolvedTelegramToken && resolvedTelegramChatId) ||
+      process.env["DEFAULT_SMS_NUMBER"] ||
+      process.env["FIXED_SMS_NUMBER"] ||
+      process.env["NTFY_TOPIC"] ||
+      (process.env["TELEGRAM_BOT_TOKEN"] && process.env["TELEGRAM_CHAT_ID"]),
+    );
+
+    let smsResult: SendSmsResponseBody | null = null;
+    let smsTriggered: SmsTriggerType | null = null;
+
+    if (wasOnline && hasServerTarget) {
+      const basePayload: Esp32HardwarePayload =
+        store.latest && store.latest.deviceId === deviceId
+          ? { ...store.latest, timestamp: now }
+          : {
+              deviceId,
+              location: prevDevice?.location ?? "Location 2",
+              state: prevDevice?.lastState ?? "NORMAL",
+              depth_cm: 0,
+              rate_cm_min: 0,
+              rain_pct: 0,
+              float: false,
+              message: "ESP32 connection stopped.",
+              timestamp: now,
+              sensor_height_cm: 10,
+            };
+      const baseDrain = makeHardwareDrain(basePayload);
+      const offlineDrain: Drain = {
+        ...baseDrain,
+        reading: {
+          ...baseDrain.reading,
+          online: false,
+          timestamp: now,
+        },
+      };
+      const offlineSnapshot = buildHardwareOutputSnapshot(
+        offlineDrain,
+        demoSettings,
+        deviceId,
+        false,
+      );
+      const smsText = formatHardwareSmsBody(
+        "DEVICE_OFFLINE",
+        offlineSnapshot,
+        "ESP32 connection stopped.",
+      );
+      const dispatched = await processSmsDispatch({
+        to: resolvedTo,
+        ntfyTopic: resolvedNtfy,
+        telegramBotToken: resolvedTelegramToken,
+        telegramChatId: resolvedTelegramChatId,
+        message: smsText,
+        trigger: "DEVICE_OFFLINE",
+        deviceId,
+        drainId: offlineDrain.id,
+        drainName: offlineDrain.name,
+        webhookUrl: resolvedWebhook,
+        hardwareOutput: offlineSnapshot,
+      });
+      smsTriggered = "DEVICE_OFFLINE";
+      smsResult = dispatched.body;
+    }
+
+    return {
+      statusCode: 200,
+      body: {
+        ok: true,
+        offline: true,
+        deviceStatus: buildDeviceStatusSnapshot(store, deviceId),
+        smsTriggered,
+        smsResult,
+      },
+    };
+  }
 
   const normalized = normalizeEsp32Payload(rawBody);
   if (!normalized) {
@@ -259,10 +378,19 @@ export async function ingestEsp32HardwareReading(
 
   store.lastConditionByDevice[deviceId] = stored.state;
 
+  const savedTarget = getSavedAlertTarget();
+  const resolvedTo = options?.to ?? savedTarget.to;
+  const resolvedNtfy = options?.ntfyTopic ?? savedTarget.ntfyTopic;
+  const resolvedTelegramToken = savedTarget.telegramBotToken;
+  const resolvedTelegramChatId = savedTarget.telegramChatId;
+  const resolvedWebhook = options?.webhookUrl ?? savedTarget.webhookUrl;
+
   let smsResult: SendSmsResponseBody | null = null;
   const hasServerTarget = Boolean(
-    options?.to ||
-    options?.ntfyTopic ||
+    resolvedTo ||
+    resolvedNtfy ||
+    resolvedWebhook ||
+    (resolvedTelegramToken && resolvedTelegramChatId) ||
     process.env["DEFAULT_SMS_NUMBER"] ||
     process.env["FIXED_SMS_NUMBER"] ||
     process.env["NTFY_TOPIC"] ||
@@ -272,14 +400,16 @@ export async function ingestEsp32HardwareReading(
   if (triggerToSend && hasServerTarget) {
     const smsText = formatHardwareSmsBody(triggerToSend, snapshot, extraNote);
     const dispatched = await processSmsDispatch({
-      to: options?.to,
-      ntfyTopic: options?.ntfyTopic,
+      to: resolvedTo,
+      ntfyTopic: resolvedNtfy,
+      telegramBotToken: resolvedTelegramToken,
+      telegramChatId: resolvedTelegramChatId,
       message: smsText,
       trigger: triggerToSend,
       deviceId,
       drainId: drain.id,
       drainName: stored.location,
-      webhookUrl: options?.webhookUrl,
+      webhookUrl: resolvedWebhook,
       hardwareOutput: snapshot,
     });
     smsResult = dispatched.body;

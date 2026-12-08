@@ -6,6 +6,7 @@ import {
 } from "@/features/monitoring/engine";
 
 export interface SendSmsRequestBody {
+  saveConfigOnly?: boolean | undefined;
   to?: string | undefined;
   ntfyTopic?: string | undefined;
   telegramBotToken?: string | undefined;
@@ -17,6 +18,34 @@ export interface SendSmsRequestBody {
   drainName?: string | undefined;
   webhookUrl?: string | undefined;
   hardwareOutput?: Partial<HardwareOutputSnapshot> | undefined;
+}
+
+export interface SavedAlertTarget {
+  to?: string | undefined;
+  ntfyTopic?: string | undefined;
+  telegramBotToken?: string | undefined;
+  telegramChatId?: string | undefined;
+  webhookUrl?: string | undefined;
+}
+
+const ALERT_TARGET_KEY = "__flowDefenderAlertTarget_v1";
+
+export function saveAlertTarget(target: SavedAlertTarget): SavedAlertTarget {
+  const g = globalThis as Record<string, unknown>;
+  const cleaned: SavedAlertTarget = {
+    to: target.to && isValidPhoneNumber(target.to) ? normalizePhoneNumber(target.to) : undefined,
+    ntfyTopic: target.ntfyTopic ? sanitizeNtfyTopic(target.ntfyTopic) || undefined : undefined,
+    telegramBotToken: target.telegramBotToken?.trim() || undefined,
+    telegramChatId: target.telegramChatId?.trim() || undefined,
+    webhookUrl: target.webhookUrl?.trim() || undefined,
+  };
+  g[ALERT_TARGET_KEY] = cleaned;
+  return cleaned;
+}
+
+export function getSavedAlertTarget(): SavedAlertTarget {
+  const g = globalThis as Record<string, unknown>;
+  return (g[ALERT_TARGET_KEY] as SavedAlertTarget | undefined) ?? {};
 }
 
 export type SmsBackendProvider =
@@ -270,7 +299,8 @@ async function sendViaWebhook(
 export async function processSmsDispatch(
   payload: SendSmsRequestBody,
 ): Promise<{ statusCode: number; body: SendSmsResponseBody }> {
-  const rawRecipient = (payload.to ?? "").trim();
+  const savedTarget = getSavedAlertTarget();
+  const rawRecipient = (payload.to ?? savedTarget.to ?? "").trim();
   const fixedNumber = resolveFixedNumber();
   const resolvedRecipient = rawRecipient
     ? isValidPhoneNumber(rawRecipient)
@@ -278,10 +308,37 @@ export async function processSmsDispatch(
       : ""
     : fixedNumber;
 
-  const ntfyTopic = sanitizeNtfyTopic(payload.ntfyTopic ?? getEnv("NTFY_TOPIC"));
-  const tgToken = (payload.telegramBotToken ?? "").trim() || getEnv("TELEGRAM_BOT_TOKEN");
-  const tgChat = (payload.telegramChatId ?? "").trim() || getEnv("TELEGRAM_CHAT_ID");
+  const ntfyTopic = sanitizeNtfyTopic(
+    payload.ntfyTopic ?? savedTarget.ntfyTopic ?? getEnv("NTFY_TOPIC"),
+  );
+  const tgToken =
+    (payload.telegramBotToken ?? savedTarget.telegramBotToken ?? "").trim() ||
+    getEnv("TELEGRAM_BOT_TOKEN");
+  const tgChat =
+    (payload.telegramChatId ?? savedTarget.telegramChatId ?? "").trim() ||
+    getEnv("TELEGRAM_CHAT_ID");
   const hasTelegram = Boolean(tgToken && tgChat);
+
+  if (payload.saveConfigOnly) {
+    saveAlertTarget({
+      to: resolvedRecipient || undefined,
+      ntfyTopic: ntfyTopic || undefined,
+      telegramBotToken: tgToken || undefined,
+      telegramChatId: tgChat || undefined,
+      webhookUrl: payload.webhookUrl ?? savedTarget.webhookUrl,
+    });
+    const savedLabel = resolvedRecipient || (ntfyTopic ? `ntfy:${ntfyTopic}` : "");
+    return {
+      statusCode: 200,
+      body: {
+        ok: true,
+        mode: ntfyTopic || hasTelegram ? "mobile-push" : "simulated",
+        provider: ntfyTopic ? "ntfy" : hasTelegram ? "telegram" : "sim800l-gateway",
+        status: "Alert target saved on backend",
+        ...(savedLabel ? { to: savedLabel } : {}),
+      },
+    };
+  }
 
   if (rawRecipient && !resolvedRecipient && !ntfyTopic && !hasTelegram) {
     return {

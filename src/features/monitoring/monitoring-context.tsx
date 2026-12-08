@@ -437,6 +437,35 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
     dispatchSms(trigger, drain, drain.reading, extraNote, true);
   }
 
+  function syncSmsTargetToServer(target: SmsSettings) {
+    const cleanNtfy = target.ntfyTopic.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+    const cleanTo = isValidPhoneNumber(target.mobileNumber)
+      ? normalizePhoneNumber(target.mobileNumber)
+      : "";
+    const cleanToken = target.telegramBotToken.trim();
+    const cleanChatId = target.telegramChatId.trim();
+    const cleanWebhook = target.webhookUrl.trim();
+
+    if (!cleanNtfy && !cleanTo && !(cleanToken && cleanChatId) && !cleanWebhook) {
+      return;
+    }
+
+    void fetch("/api/send-sms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        saveConfigOnly: true,
+        to: cleanTo || undefined,
+        ntfyTopic: cleanNtfy || undefined,
+        telegramBotToken: cleanToken || undefined,
+        telegramChatId: cleanChatId || undefined,
+        webhookUrl: cleanWebhook || undefined,
+      }),
+    }).catch(() => {
+      // Ignore transient config sync errors
+    });
+  }
+
   function updateSmsSettings(next: SmsSettings) {
     const normalized: SmsSettings = {
       ...next,
@@ -448,6 +477,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
     };
     setSmsSettings(normalized);
     smsSettingsRef.current = normalized;
+    syncSmsTargetToServer(normalized);
     try {
       window.localStorage.setItem(SMS_STORAGE_KEY, JSON.stringify(normalized));
     } catch {
@@ -523,6 +553,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
         };
         setSmsSettings(merged);
         smsSettingsRef.current = merged;
+        syncSmsTargetToServer(merged);
       }
     } catch {
       // Ignore storage errors
@@ -781,8 +812,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (mode !== "HARDWARE") {
-      // Auto-detect when a physical ESP32 starts posting to POST /api/readings
-      const probe = setInterval(() => {
+      const probeHardwareStatus = () => {
         if (hardwareSourceRef.current.kind !== "backend") return;
         void fetch("/api/device/status", { signal: AbortSignal.timeout(3000) })
           .then(async (res) => {
@@ -791,7 +821,11 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
               online?: boolean;
               lastSeen?: number | null;
             };
-            if (status.online && (status.lastSeen ?? 0) > lastHardwareTimestampRef.current) {
+            if (
+              status.online &&
+              (!wasHardwareConnectedRef.current ||
+                (status.lastSeen ?? 0) > lastHardwareTimestampRef.current)
+            ) {
               setMode("HARDWARE");
               setSelectedId(HARDWARE_DRAIN_ID);
             }
@@ -799,7 +833,11 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
           .catch(() => {
             // Ignore transient polling errors
           });
-      }, 3000);
+      };
+
+      // Auto-detect immediately and whenever a physical ESP32/bridge posts to POST /api/readings
+      probeHardwareStatus();
+      const probe = setInterval(probeHardwareStatus, 2000);
       return () => clearInterval(probe);
     }
 
