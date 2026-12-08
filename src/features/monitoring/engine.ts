@@ -293,7 +293,13 @@ export function createDrains(): Drain[] {
 }
 
 export type SmsTriggerType =
-  "HEAVY_RAIN" | "BLOCKAGE" | "PERIODIC_4H" | "FLOOD_WARNING" | "MANUAL_TEST";
+  | "HEAVY_RAIN"
+  | "BLOCKAGE"
+  | "PERIODIC_4H"
+  | "FLOOD_WARNING"
+  | "DEVICE_ONLINE"
+  | "DEVICE_OFFLINE"
+  | "MANUAL_TEST";
 
 export interface SmsSettings {
   mobileNumber: string;
@@ -573,6 +579,8 @@ const triggerLabels: Record<SmsTriggerType, string> = {
   BLOCKAGE: "BLOCKAGE ALERT",
   PERIODIC_4H: "4-HOUR HARDWARE STATUS",
   FLOOD_WARNING: "FLOOD WARNING ALERT",
+  DEVICE_ONLINE: "ESP32 CONNECTED (ONLINE)",
+  DEVICE_OFFLINE: "ESP32 DISCONNECTED (OFFLINE)",
   MANUAL_TEST: "HARDWARE OUTPUT TEST",
 };
 

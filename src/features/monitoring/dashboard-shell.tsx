@@ -39,7 +39,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const { alerts, drains, setSelectedId, playing } = useMonitoring();
+  const { alerts, drains, setSelectedId, playing, hardwareStatus, mode } = useMonitoring();
   const [help, setHelp] = useState(false);
   const count = alerts.filter((a) => a.status === "Active").length;
   return (
@@ -99,13 +99,29 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           <div className="simulation-note">
             <div>
               <Radio size={16} />
-              <strong>Simulation environment</strong>
-              <span className="live-dot" />
+              <strong>
+                {hardwareStatus.connected
+                  ? "ESP32 Online"
+                  : mode === "HARDWARE"
+                    ? "ESP32 Offline"
+                    : "Simulation environment"}
+              </strong>
+              <span className={hardwareStatus.connected ? "live-dot" : "paused-dot"} />
             </div>
             <p>
-              Sample sensor data
-              <br />
-              No physical hardware connected
+              {hardwareStatus.connected ? (
+                <>
+                  {hardwareStatus.deviceId} connected
+                  <br />
+                  Live hardware telemetry
+                </>
+              ) : (
+                <>
+                  ESP32 hardware offline
+                  <br />
+                  {mode === "HARDWARE" ? "Waiting for ESP32 readings" : "Sample sensor data"}
+                </>
+              )}
             </p>
           </div>
           <Button variant="ghost" className="help-button" onClick={() => setHelp(!help)}>

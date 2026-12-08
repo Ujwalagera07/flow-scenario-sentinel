@@ -184,6 +184,7 @@ export async function ingestEsp32HardwareReading(
   store.history = [stored, ...store.history].slice(0, MAX_STORED_READINGS);
 
   const prevDevice = store.devices[deviceId];
+  const wasOnline = Boolean(prevDevice && receivedAt - prevDevice.lastSeen <= DEVICE_OFFLINE_MS);
   store.devices[deviceId] = {
     deviceId,
     location: stored.location,
@@ -237,6 +238,9 @@ export async function ingestEsp32HardwareReading(
       peakRainPct: 0,
       peakDepthCm: 0,
     };
+  } else if (!wasOnline) {
+    triggerToSend = "DEVICE_ONLINE";
+    extraNote = "ESP32 hardware connected and started sending live readings.";
   }
 
   const fourHoursMs = 4 * 60 * 60 * 1000;

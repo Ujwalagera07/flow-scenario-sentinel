@@ -44,6 +44,8 @@ const triggerMeta: Record<SmsTriggerType, { label: string; badgeClass: string }>
   BLOCKAGE: { label: "Blockage", badgeClass: "blockage" },
   PERIODIC_4H: { label: "4-hour status", badgeClass: "normal" },
   FLOOD_WARNING: { label: "Flood warning", badgeClass: "flood" },
+  DEVICE_ONLINE: { label: "ESP32 online", badgeClass: "normal" },
+  DEVICE_OFFLINE: { label: "ESP32 offline", badgeClass: "fault" },
   MANUAL_TEST: { label: "Manual test", badgeClass: "normal" },
 };
 

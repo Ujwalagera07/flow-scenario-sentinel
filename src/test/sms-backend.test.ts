@@ -199,4 +199,42 @@ describe("SMS backend dispatcher", () => {
     expect(status.deviceId).toBe("FLOW-ESP32-01");
     expect(status.offlineThresholdMs).toBe(DEVICE_OFFLINE_MS);
   });
+
+  it("triggers DEVICE_ONLINE alert on initial connection and avoids spamming subsequent normal ticks", async () => {
+    const connectRes = await ingestEsp32HardwareReading(
+      {
+        deviceId: "FLOW-ESP32-02",
+        location: "Location 2",
+        state: "NORMAL",
+        depth_cm: 1.5,
+        rate_cm_min: 0.0,
+        rain_pct: 0,
+        float: false,
+        message: "Normal.",
+      },
+      { to: "+919876543210" },
+    );
+
+    expect(connectRes.statusCode).toBe(201);
+    expect(connectRes.body.smsTriggered).toBe("DEVICE_ONLINE");
+    expect(connectRes.body.smsResult?.ok).toBe(true);
+    expect(connectRes.body.smsResult?.to).toBe("+919876543210");
+
+    const secondNormal = await ingestEsp32HardwareReading(
+      {
+        deviceId: "FLOW-ESP32-02",
+        location: "Location 2",
+        state: "NORMAL",
+        depth_cm: 1.5,
+        rate_cm_min: 0.0,
+        rain_pct: 0,
+        float: false,
+        message: "Normal.",
+      },
+      { to: "+919876543210" },
+    );
+
+    expect(secondNormal.statusCode).toBe(201);
+    expect(secondNormal.body.smsTriggered).toBeNull();
+  });
 });

@@ -43,7 +43,9 @@ export const HARDWARE_DRAIN_ID = "DR-001";
 
 const HARDWARE_TIMEOUT_MS = 15000;
 
-const initialDrains = createDrains();
+const initialDrains = createDrains().map((d) =>
+  d.id === HARDWARE_DRAIN_ID ? { ...d, reading: { ...d.reading, online: false } } : d,
+);
 
 // ========================================
 // HARDWARE STATUS
@@ -111,6 +113,8 @@ const triggerToastLabels: Record<SmsTriggerType, string> = {
   BLOCKAGE: "Blockage",
   PERIODIC_4H: "4-hour status",
   FLOOD_WARNING: "Flood warning",
+  DEVICE_ONLINE: "ESP32 connected",
+  DEVICE_OFFLINE: "ESP32 offline",
   MANUAL_TEST: "Hardware test",
 };
 
@@ -177,7 +181,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   const [alerts, setAlerts] = useState(initialAlerts);
   const [settings, setSettings] = useState(demoSettings);
 
-  const [selectedId, setSelectedId] = useState("DR-002");
+  const [selectedId, setSelectedId] = useState(HARDWARE_DRAIN_ID);
 
   const [playing, setPlaying] = useState(true);
 
@@ -224,6 +228,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   hardwareSourceRef.current = hardwareSource;
 
   const lastHardwareTimestampRef = useRef<number>(0);
+  const wasHardwareConnectedRef = useRef<boolean>(false);
 
   const prevConditionRef = useRef<Record<string, Condition>>(buildInitialConditionMap());
   const heavyRainRef = useRef<
@@ -567,26 +572,59 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   // HARDWARE CONNECTION TIMEOUT
   // ========================================
 
+  function markHardwareOffline(reason: string) {
+    setHardwareStatus((current) => {
+      if (!current.connected && current.error === reason) return current;
+      return {
+        ...current,
+        connected: false,
+        error: reason,
+      };
+    });
+
+    setDrains((current) =>
+      current.map((d) =>
+        d.id === HARDWARE_DRAIN_ID && d.reading.online
+          ? {
+              ...d,
+              reading: {
+                ...d.reading,
+                online: false,
+                timestamp: Date.now(),
+              },
+            }
+          : d,
+      ),
+    );
+
+    if (wasHardwareConnectedRef.current) {
+      wasHardwareConnectedRef.current = false;
+      const hwDrain = drainsRef.current.find((d) => d.id === HARDWARE_DRAIN_ID);
+      if (hwDrain && smsSettingsRef.current.enabled) {
+        dispatchSms(
+          "DEVICE_OFFLINE",
+          hwDrain,
+          { ...hwDrain.reading, online: false, timestamp: Date.now() },
+          reason,
+          true,
+        );
+      }
+    }
+  }
+
   useEffect(() => {
     if (mode !== "HARDWARE") return;
 
     const timer = setInterval(() => {
-      setHardwareStatus((current) => {
-        if (
-          !current.lastSeen ||
-          !current.connected ||
-          Date.now() - current.lastSeen <= HARDWARE_TIMEOUT_MS
-        ) {
-          return current;
-        }
-
-        return {
-          ...current,
-          connected: false,
-          error: "ESP32 stopped sending sensor data.",
-        };
-      });
-    }, 3000);
+      const current = hardwareStatusRef.current;
+      if (
+        current.lastSeen &&
+        current.connected &&
+        Date.now() - current.lastSeen > HARDWARE_TIMEOUT_MS
+      ) {
+        markHardwareOffline("ESP32 stopped sending sensor data.");
+      }
+    }, 2000);
 
     return () => clearInterval(timer);
   }, [mode]);
@@ -644,12 +682,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
         resolvedOnline = Boolean(devStatus?.online);
 
         if (!latestData.ok || !latestData.hasData || !latestData.reading) {
-          setHardwareStatus({
-            connected: false,
-            lastSeen: devStatus?.lastSeen ?? null,
-            deviceId: resolvedDeviceId,
-            error: "Waiting for physical ESP32 readings on POST /api/readings.",
-          });
+          markHardwareOffline("Waiting for physical ESP32 readings on POST /api/readings.");
           return;
         }
 
@@ -677,6 +710,11 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
       const reading = esp32ToSensorReading(normalized);
       reading.online = resolvedOnline;
 
+      if (!resolvedOnline) {
+        markHardwareOffline("ESP32 stopped sending sensor data.");
+        return;
+      }
+
       if (
         normalized.timestamp <= lastHardwareTimestampRef.current &&
         src.kind === "backend" &&
@@ -695,11 +733,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to reach ESP32 hardware";
-      setHardwareStatus((current) => ({
-        ...current,
-        connected: false,
-        error: msg,
-      }));
+      markHardwareOffline(msg);
     }
   }
 
@@ -1019,6 +1053,10 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
     lastSeen = Date.now(),
     online = reading.online,
   ) {
+    const justConnected = online && !wasHardwareConnectedRef.current;
+    const justDisconnected = !online && wasHardwareConnectedRef.current;
+    wasHardwareConnectedRef.current = online;
+
     setHardwareStatus({
       connected: online,
       lastSeen,
@@ -1038,7 +1076,29 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
 
     setScenario("hardware");
 
-    applyReading(reading, HARDWARE_DRAIN_ID, false, realHistory);
+    applyReading({ ...reading, online }, HARDWARE_DRAIN_ID, false, realHistory);
+
+    const hwDrain = drainsRef.current.find((d) => d.id === HARDWARE_DRAIN_ID);
+    if (hwDrain && smsSettingsRef.current.enabled) {
+      const targetDrain = locationName ? { ...hwDrain, name: locationName } : hwDrain;
+      if (justConnected) {
+        dispatchSms(
+          "DEVICE_ONLINE",
+          targetDrain,
+          { ...reading, online: true },
+          `ESP32 (${deviceId}) connected and streaming live readings.`,
+          true,
+        );
+      } else if (justDisconnected) {
+        dispatchSms(
+          "DEVICE_OFFLINE",
+          targetDrain,
+          { ...reading, online: false },
+          `ESP32 (${deviceId}) went offline.`,
+          true,
+        );
+      }
+    }
   }
 
   // ========================================
@@ -1086,7 +1146,7 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   // ========================================
 
   function reset() {
-    setDrains(createDrains());
+    setDrains(initialDrains);
     setAlerts(initialAlerts());
     setSettings(demoSettings);
     setScenario("");
@@ -1094,6 +1154,8 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
 
     setModeState("SIMULATION");
     setHardwareStatus(initialHardwareStatus);
+    wasHardwareConnectedRef.current = false;
+    lastHardwareTimestampRef.current = 0;
 
     setSmsSettings(defaultSmsSettings);
     smsSettingsRef.current = defaultSmsSettings;

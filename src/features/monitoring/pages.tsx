@@ -872,8 +872,8 @@ export function DeviceHealth() {
       name: "ESP32 Wi-Fi controller",
       model: "30-pin ESP32 DevKit · /api JSON",
       icon: Cpu,
-      healthy: d.reading.online,
-      reading: d.reading.online ? "Connected" : "Disconnected",
+      healthy: hardwareStatus.connected,
+      reading: hardwareStatus.connected ? "Online" : "Offline",
     },
     {
       name: "HC-SR04 ultrasonic sensor",
